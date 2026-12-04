@@ -166,11 +166,38 @@ namespace AgentsiiLiveAlerts
             ((Button)Window.FindName("TestChat")).Click += (s, e) => Test("chat");
 
             Window.Closing += (s, e) => StopEngine();
-            Window.Loaded += (s, e) => StartEngine();
+            Window.Loaded += (s, e) => { StartEngine(); FitToScreen(); };
+            Window.ContentRendered += (s, e) => FitToScreen();
 
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += (s, e) => PollStatus();
             timer.Start();
+        }
+
+        // On small / scaled screens (e.g. 1366x768 at 125%) shrink the content so the whole window fits the work area.
+        bool fitted = false;
+        void FitToScreen()
+        {
+            try
+            {
+                var wa = SystemParameters.WorkArea;
+                double maxH = wa.Height - 8;
+                var root = Window.Content as FrameworkElement;
+                if (root == null) return;
+                double scale = 1;
+                if (Window.ActualHeight > maxH && Window.ActualHeight > 0) scale = maxH / Window.ActualHeight;
+                if (Window.ActualWidth > wa.Width - 8) scale = Math.Min(scale, (wa.Width - 8) / Window.ActualWidth);
+                if (scale < 0.999 && !fitted)
+                {
+                    fitted = true;
+                    root.LayoutTransform = new ScaleTransform(scale, scale);
+                    Window.Width = Window.Width * scale;
+                }
+                Window.UpdateLayout();
+                if (Window.Top + Window.ActualHeight > wa.Bottom) Window.Top = Math.Max(wa.Top, wa.Bottom - Window.ActualHeight);
+                if (Window.Left + Window.ActualWidth > wa.Right) Window.Left = Math.Max(wa.Left, wa.Right - Window.ActualWidth);
+            }
+            catch { }
         }
 
         void SetImage(string name, string res)
@@ -192,33 +219,32 @@ namespace AgentsiiLiveAlerts
         void AddLink(string name, string path)
         {
             var row = new LinkRow { Name = name, Path = path };
-            var g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
+            var g = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(172) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var label = new TextBlock { Text = name, Foreground = new SolidColorBrush(Color.FromRgb(0xC7, 0xC7, 0xCF)), FontSize = 13, Margin = new Thickness(2, 0, 0, 4) };
-            Grid.SetRow(label, 0); Grid.SetColumn(label, 0); Grid.SetColumnSpan(label, 5);
+            var label = new TextBlock { Text = name, Foreground = new SolidColorBrush(Color.FromRgb(0xC7, 0xC7, 0xCF)), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(label, 0);
             var box = new TextBox
             {
                 IsReadOnly = true, Text = "http://127.0.0.1:21213" + path, FontFamily = new FontFamily("Consolas"), FontSize = 12.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0xE5, 0xEA)), Background = new SolidColorBrush(Color.FromRgb(0x0C, 0x0C, 0x14)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)), Padding = new Thickness(8, 6, 8, 6),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)), Padding = new Thickness(8, 6, 4, 6),
                 VerticalContentAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight
             };
             row.Box = box;
-            Grid.SetRow(box, 1); Grid.SetColumn(box, 0);
+            Grid.SetColumn(box, 1);
             var small = (Style)Window.FindResource("SmallBtn");
             var copy = new Button { Content = "Copy", Style = small };
             copy.Click += (s, e) => { try { Clipboard.SetText(box.Text); copy.Content = "Copied"; var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) }; t.Tick += (a, b) => { copy.Content = "Copy"; t.Stop(); }; t.Start(); } catch { } };
-            Grid.SetRow(copy, 1); Grid.SetColumn(copy, 2);
+            Grid.SetColumn(copy, 3);
             var open = new Button { Content = "Open", Style = small };
             open.Click += (s, e) => { try { Process.Start(new ProcessStartInfo(box.Text) { UseShellExecute = true }); } catch { } };
-            Grid.SetRow(open, 1); Grid.SetColumn(open, 4);
+            Grid.SetColumn(open, 5);
             g.Children.Add(label); g.Children.Add(box); g.Children.Add(copy); g.Children.Add(open);
             linksPanel.Children.Add(g);
             links.Add(row);
