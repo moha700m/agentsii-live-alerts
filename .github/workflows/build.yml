@@ -95,11 +95,26 @@ jobs:
             "local $pg -> $($resp.StatusCode) $($resp.RawContentLength) bytes $($resp.Headers['Content-Type'])"
           }
           # websocket listener using .NET ClientWebSocket (no Node)
+          $listener = Start-Job -ArgumentList $port -ScriptBlock {
+            param($port)
+            $ws = New-Object System.Net.WebSockets.ClientWebSocket
+            $ws.ConnectAsync([Uri]"ws://127.0.0.1:$port/", [Threading.CancellationToken]::None).Wait()
+            $buf = New-Object byte[] 65536
+            while ($ws.State -eq 'Open') {
+              $ms = New-Object IO.MemoryStream
+              try {
+                do {
+                  $r = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None).Result
+                  $ms.Write($buf, 0, $r.Count)
+                } while (-not $r.EndOfMessage)
+              } catch { break }
+              if ($r.MessageType -eq 'Close') { break }
+              "MSG " + [Text.Encoding]::UTF8.GetString($ms.ToArray())
+            }
+          }
+
           Add-Type -AssemblyName System.Net.Http
           $global:counts = @{}; $global:samples = @{}
-          $ws = New-Object System.Net.WebSockets.ClientWebSocket
-          $ws.ConnectAsync([Uri]"ws://127.0.0.1:$port/", [Threading.CancellationToken]::None).Wait()
-          "ws connected: $($ws.State)"
 
           # test alert injection
           Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/test" -Body '{"type":"follow"}' -ContentType 'application/json' | Out-Null
@@ -120,48 +135,35 @@ jobs:
             Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/start" -Body (@{username=$live} | ConvertTo-Json) -ContentType 'application/json' | Out-Null
           }
 
-          $buf = New-Object byte[] 65536
-          $end = (Get-Date).AddSeconds(90)
-          $shot = $false
-          while ((Get-Date) -lt $end -and $ws.State -eq 'Open') {
-            $ms = New-Object IO.MemoryStream
-            do {
-              $t = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None)
-              if (-not $t.Wait(5000)) { break }
-              $r = $t.Result
-              $ms.Write($buf, 0, $r.Count)
-            } while (-not $r.EndOfMessage)
-            if ($ms.Length -gt 0) {
-              $txt = [Text.Encoding]::UTF8.GetString($ms.ToArray())
-              try {
-                $j = $txt | ConvertFrom-Json
-                $global:counts[$j.event] = 1 + [int]$global:counts[$j.event]
-                if (-not $global:samples.ContainsKey($j.event)) { $global:samples[$j.event] = $txt.Substring(0, [Math]::Min(240, $txt.Length)) }
-              } catch {}
-            }
-            if (-not $shot -and (Get-Date) -gt $end.AddSeconds(-50)) {
-              $shot = $true
-              "status:"; Invoke-RestMethod "http://127.0.0.1:$port/api/status" | ConvertTo-Json -Compress
-              Add-Type -AssemblyName System.Drawing
-              Add-Type @"
+          Start-Sleep 40
+          "status after 40s:"; Invoke-RestMethod "http://127.0.0.1:$port/api/status" | ConvertTo-Json -Compress
+          # screenshot the app window
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
           using System; using System.Runtime.InteropServices;
           public class W { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; } [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
           "@
-              $app = Get-Process | Where-Object { $_.MainWindowTitle -eq 'agentsii Live Alerts' } | Select-Object -First 1
-              if ($app) {
-                [W]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
-                Start-Sleep 1
-                $rc = New-Object W+RECT
-                [W]::GetWindowRect($app.MainWindowHandle, [ref]$rc) | Out-Null
-                $w = $rc.R - $rc.L; $h = $rc.B - $rc.T
-                $bmp = New-Object System.Drawing.Bitmap $w, $h
-                $g = [System.Drawing.Graphics]::FromImage($bmp)
-                $g.CopyFromScreen($rc.L, $rc.T, 0, 0, $bmp.Size)
-                New-Item -ItemType Directory -Force shots | Out-Null
-                $bmp.Save("$PWD\shots\app-window.png")
-                "screenshot saved ${w}x${h}"
-              } else { "app window not found" }
-            }
+          $app = Get-Process | Where-Object { $_.MainWindowTitle -eq 'agentsii Live Alerts' } | Select-Object -First 1
+          if ($app) {
+            [W]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+            Start-Sleep 1
+            $rc = New-Object W+RECT
+            [W]::GetWindowRect($app.MainWindowHandle, [ref]$rc) | Out-Null
+            $w = $rc.R - $rc.L; $h = $rc.B - $rc.T
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($rc.L, $rc.T, 0, 0, $bmp.Size)
+            New-Item -ItemType Directory -Force shots | Out-Null
+            $bmp.Save("$PWD\shots\app-window.png")
+            "screenshot saved ${w}x${h}"
+          } else { "app window not found" }
+          Start-Sleep 40
+          $msgs = Receive-Job $listener | Where-Object { $_ -like 'MSG *' } | ForEach-Object { $_.Substring(4) }
+          Stop-Job $listener -ErrorAction SilentlyContinue
+          foreach ($m in $msgs) {
+            try { $j = $m | ConvertFrom-Json } catch { continue }
+            $global:counts[$j.event] = 1 + [int]$global:counts[$j.event]
+            if (-not $global:samples.ContainsKey($j.event)) { $global:samples[$j.event] = $m.Substring(0, [Math]::Min(240, $m.Length)) }
           }
           "WS counts: " + (($global:counts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')
           foreach ($k in $global:samples.Keys) { " sample $k " + ($global:samples[$k] -replace '(https://p)[^"]*', '$1...') }
