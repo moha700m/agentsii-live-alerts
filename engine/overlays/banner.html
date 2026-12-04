@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — Bottom banner</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  /* design canvas scaled to the browser-source size */
+  #stage{position:absolute;inset:0;overflow:hidden}
+  #banner{
+    position:absolute;left:50%;
+    display:flex;align-items:center;direction:ltr;
+    height:calc(var(--u)*128);
+    padding:0 calc(var(--u)*26) 0 calc(var(--u)*34);
+    border-radius:calc(var(--u)*34);
+    gap:calc(var(--u)*26);
+    transform:translate(-50%,calc(var(--u)*40));
+    opacity:0;filter:blur(12px);
+    animation:rise 900ms var(--ease-out) 150ms forwards;
+  }
+  @keyframes rise{to{transform:translate(-50%,0);opacity:1;filter:blur(0)}}
+
+  /* gradient accent line along the bottom edge */
+  #banner .accent{
+    position:absolute;left:calc(var(--u)*40);right:calc(var(--u)*40);bottom:calc(var(--u)*-1.5);
+    height:calc(var(--u)*3);border-radius:99px;background:var(--grad);
+    filter:drop-shadow(0 0 calc(var(--u)*10) rgba(99,102,241,.75));
+    transform-origin:center;transform:scaleX(0);
+    animation:grow 1100ms var(--ease-out) 600ms forwards;
+  }
+  @keyframes grow{to{transform:scaleX(1)}}
+
+  .brand{display:flex;align-items:center;gap:calc(var(--u)*18)}
+  .brand img.logo{height:calc(var(--u)*84);width:auto;filter:drop-shadow(0 0 calc(var(--u)*14) rgba(139,92,246,.45))}
+  .brand .txt{display:flex;flex-direction:column;gap:calc(var(--u)*6);align-items:flex-start}
+  .brand img.wm{height:calc(var(--u)*50)}
+  .brand .handle{font-family:'PlexSans';font-weight:500;font-size:calc(var(--u)*24);color:var(--muted);letter-spacing:.02em;direction:ltr}
+
+  .sep{width:1px;height:calc(var(--u)*70);background:linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,.22),rgba(255,255,255,0))}
+
+  .rot{position:relative;height:calc(var(--u)*64);min-width:calc(var(--u)*420);direction:rtl;overflow:hidden;
+       -webkit-mask:linear-gradient(180deg,transparent 0,#000 18%,#000 82%,transparent 100%)}
+  .rot span{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-start;
+    font-size:calc(var(--u)*40);font-weight:500;white-space:nowrap;color:var(--text);justify-content:center;
+    opacity:0;transform:translateY(60%);filter:blur(8px);
+    transition:opacity 650ms var(--ease-out),transform 650ms var(--ease-out),filter 650ms var(--ease-out);
+  }
+  .rot span.in{opacity:1;transform:translateY(0);filter:blur(0)}
+  .rot span.out{opacity:0;transform:translateY(-60%);filter:blur(8px)}
+
+  .livebox{display:flex;align-items:center;padding:calc(var(--u)*10) calc(var(--u)*18);
+    border-radius:99px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);
+    font-size:calc(var(--u)*30);color:#fff}
+
+  /* vertical: stacked compact card */
+  body.vertical #banner{height:auto;flex-direction:column;align-items:center;gap:calc(var(--u)*16);
+    padding:calc(var(--u)*28) calc(var(--u)*40) calc(var(--u)*30);border-radius:calc(var(--u)*40)}
+  body.vertical .brand{gap:calc(var(--u)*20)}
+  body.vertical .sep{width:calc(var(--u)*520);height:1px;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.2),rgba(255,255,255,0))}
+  body.vertical .rot{min-width:calc(var(--u)*560)}
+  body.vertical .rot span{justify-content:center}
+  body.vertical .livebox{position:absolute;top:calc(var(--u)*-22);left:50%;transform:translateX(-50%);
+    background:rgba(10,10,16,.85);padding:calc(var(--u)*6) calc(var(--u)*16)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="banner" class="glass gborder">
+    <div class="sweep"></div>
+    <div class="brand">
+      <img class="logo" src="assets/logo.png" alt="">
+      <div class="txt">
+        <img class="wm" src="assets/wordmark.png" alt="Agentsii">
+        <div class="handle" id="handle">@agentsii</div>
+      </div>
+    </div>
+    <div class="sep"></div>
+    <div class="rot" id="rot"></div>
+    <div class="livebox" id="livebox"><span class="live"><i></i>LIVE</span></div>
+    <div class="accent"></div>
+  </div>
+</div>
+<script>
+/*
+ URL params:
+   lines   rotating texts separated by |   (default: أبني أدوات AI مباشر|اسألني أي شي عن أدوات AI|تابعني عشان ما يفوتك الجاي)
+   handle  @handle                         (default: @agentsii)
+   every   seconds per line                (default: 5)
+   live    1/0 show LIVE badge             (default: 1)
+   pos     bottom | top                    (default: bottom)
+   orient  auto | landscape | vertical     (default: auto, by browser-source size)
+   offset  distance from edge in px (of 1080 design height)  (default: 48 landscape / 300 vertical)
+   scale   multiplier                      (default: 1)
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  document.body.classList.toggle('vertical',vertical);
+  const scale=parseFloat(get('scale','1'))||1;
+  const u = vertical ? innerWidth/1080 : innerHeight/1080;
+  document.documentElement.style.setProperty('--u',(u*scale)+'px');
+
+  const b=document.getElementById('banner');
+  const pos=get('pos','bottom');
+  const defOff = vertical ? 300 : 48;
+  const off=(parseFloat(get('offset',defOff)))*u*scale;
+  if(pos==='top'){b.style.top=off+'px';b.style.bottom='auto';}
+  else{b.style.bottom=off+'px';}
+
+  document.getElementById('handle').textContent=get('handle','@agentsii');
+  if(get('live','1')==='0') document.getElementById('livebox').style.display='none';
+
+  const lines=get('lines','أبني أدوات AI مباشر|اسألني أي شي عن أدوات AI|تابعني عشان ما يفوتك الجاي')
+    .split('|').map(s=>s.trim()).filter(Boolean);
+  const rot=document.getElementById('rot');
+  const spans=lines.map(t=>{const s=document.createElement('span');s.textContent=t;rot.appendChild(s);return s;});
+  // size rotator to longest line
+  requestAnimationFrame(()=>{
+    let w=0;spans.forEach(s=>{w=Math.max(w,s.scrollWidth)});
+    rot.style.width=(w+ (vertical?0:8))+'px';
+  });
+  let i=0;spans[0].classList.add('in');
+  const every=Math.max(2,parseFloat(get('every','5')))*1000;
+  if(spans.length>1){
+    setInterval(()=>{
+      const cur=spans[i];i=(i+1)%spans.length;const nxt=spans[i];
+      cur.classList.remove('in');cur.classList.add('out');
+      setTimeout(()=>{cur.classList.remove('out');nxt.classList.add('in');},380);
+    },every);
+  }
+})();
+</script>
+</body>
+</html>

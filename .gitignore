@@ -1,0 +1,8 @@
+node_modules/
+payload/
+node_dl/
+node.zip
+app/payload.zip
+dist/
+*.test.mjs
+chat_live_vertical.png

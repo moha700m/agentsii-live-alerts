@@ -1,0 +1,13 @@
+{
+  "name": "agentsii-live-alerts-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connects to a TikTok LIVE by username (no sign-server key) and rebroadcasts events locally for the agentsii overlays.",
+  "license": "0BSD",
+  "engines": { "node": ">=22.19.0" },
+  "dependencies": {
+    "piratetok-live-js": "0.3.0",
+    "ws": "^8.18.0"
+  }
+}

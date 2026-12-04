@@ -1,0 +1,23 @@
+import puppeteer from 'puppeteer-core';
+const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox','--disable-gpu'],headless:true});
+const p = await b.newPage();
+await p.setViewport({width:1920,height:1080});
+await p.evaluateOnNewDocument(()=>{
+  window.__rx=[];
+  const O=window.WebSocket;
+  window.WebSocket=function(...a){const w=new O(...a);window.__rx.push('open-attempt '+a[0]);w.addEventListener('message',e=>{try{const j=JSON.parse(e.data);window.__rx.push(j.event)}catch{}});w.addEventListener('close',()=>window.__rx.push('closed'));return w;};
+  window.WebSocket.prototype=O.prototype;
+});
+await p.goto('http://127.0.0.1:21213/goal?type=likes&goal=100000&tikfinity=1',{waitUntil:'networkidle0'});
+await new Promise(r=>setTimeout(r,30000));
+const rx=await p.evaluate(()=>window.__rx);
+const c={}; rx.forEach(x=>c[x]=(c[x]||0)+1);
+console.log('goal overlay received:', JSON.stringify(c));
+console.log('goal current:', await p.evaluate(()=>document.getElementById('cur').textContent));
+const p2 = await b.newPage();
+await p2.setViewport({width:1080,height:1920});
+await p2.goto('http://127.0.0.1:21213/chat?live=1&orient=vertical',{waitUntil:'networkidle0'});
+await new Promise(r=>setTimeout(r,20000));
+console.log('chat messages shown:', await p2.evaluate(()=>document.querySelectorAll('.msg').length));
+await p2.screenshot({path:'/workspace/agentsii-live-alerts/chat_live_vertical.png',omitBackground:true});
+await b.close();

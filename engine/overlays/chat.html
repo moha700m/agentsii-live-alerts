@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — Live chat</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  #stage{position:absolute;inset:0}
+  #box{position:absolute;display:flex;flex-direction:column;border-radius:calc(var(--u)*36);overflow:hidden;
+    opacity:0;animation:in 900ms var(--ease-out) 120ms forwards}
+  @keyframes in{to{opacity:1}}
+  .ring{position:absolute;inset:0;border-radius:inherit;padding:calc(var(--u)*3);pointer-events:none;z-index:3;
+    background:linear-gradient(135deg,#A855F7 0%,#6366F1 40%,#38BDF8 75%,#22D3EE 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask-composite:exclude}
+  .bar{flex:none;height:calc(var(--u)*84);display:flex;align-items:center;justify-content:space-between;
+    padding:0 calc(var(--u)*30);direction:rtl;
+    background:linear-gradient(180deg,rgba(12,12,20,.82),rgba(12,12,20,.62));
+    backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+    border-bottom:1px solid rgba(255,255,255,.08)}
+  .bar .t{display:flex;align-items:center;gap:calc(var(--u)*14);font-size:calc(var(--u)*32);font-weight:600}
+  .bar .t img{height:calc(var(--u)*40)}
+  .bar .dots{display:flex;gap:calc(var(--u)*10);direction:ltr}
+  .bar .dots i{width:calc(var(--u)*12);height:calc(var(--u)*12);border-radius:50%;background:rgba(255,255,255,.25)}
+  .bar .dots i:first-child{background:var(--violet)}
+
+  .list{flex:1;position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:calc(var(--u)*12);
+    padding:calc(var(--u)*22) calc(var(--u)*26);overflow:hidden;
+    background:linear-gradient(180deg,rgba(8,8,14,.30),rgba(8,8,14,.55));
+    backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+    -webkit-mask:linear-gradient(180deg,transparent 0,#000 14%,#000 100%);mask:linear-gradient(180deg,transparent 0,#000 14%,#000 100%)}
+  body.nobg .list, body.nobg .bar{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+  body.nobar .bar{display:none}
+
+  .msg{display:flex;align-items:flex-start;gap:calc(var(--u)*14);direction:rtl;
+    opacity:0;transform:translateY(calc(var(--u)*18)) scale(.98);filter:blur(6px);
+    transition:opacity 480ms var(--ease-out),transform 560ms var(--ease-out),filter 480ms var(--ease-out)}
+  .msg.in{opacity:1;transform:none;filter:blur(0)}
+  .msg.gone{opacity:0;transition:opacity 600ms ease}
+  .av{flex:none;width:calc(var(--u)*52);height:calc(var(--u)*52);border-radius:50%;overflow:hidden;
+    background:linear-gradient(135deg,rgba(168,85,247,.55),rgba(34,211,238,.45));
+    display:flex;align-items:center;justify-content:center;font-weight:600;font-size:calc(var(--u)*24);color:#fff;
+    border:1px solid rgba(255,255,255,.14)}
+  .av img{width:100%;height:100%;object-fit:cover;display:block}
+  .bubble{min-width:0;padding:calc(var(--u)*8) calc(var(--u)*18) calc(var(--u)*10);border-radius:calc(var(--u)*22);
+    background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08)}
+  .who{font-size:calc(var(--u)*24);font-weight:600;line-height:1.35;direction:ltr;text-align:right;
+    background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(var(--u)*520)}
+  .text{font-size:calc(var(--u)*30);font-weight:400;color:#fff;line-height:1.45;word-break:break-word;
+    text-shadow:0 1px 3px rgba(0,0,0,.55)}
+  .msg.sys .bubble{background:rgba(168,85,247,.14);border-color:rgba(168,85,247,.25)}
+  .msg.sys .text{color:rgba(245,245,247,.85);font-size:calc(var(--u)*26)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="box">
+    <div class="bar"><div class="t"><img src="assets/logo.png" alt=""><span id="title">الدردشة</span></div><div class="dots"><i></i><i></i><i></i></div></div>
+    <div class="list" id="list"></div>
+    <div class="ring"></div>
+  </div>
+</div>
+<script>
+/*
+ chat.html — on-screen live chat (transparent)
+ URL params:
+   tikfinity / live  1 = listen to ws://127.0.0.1:21213/ (agentsii Live Alerts app or TikFinity Desktop)
+   port       websocket port (default 21213)
+   max        max messages visible (default 7)
+   fade       seconds before a message fades out, 0 = never (default 0)
+   events     1 = also show follow / gift / share lines (default 1)
+   avatars    1 = show profile pictures (default 1)
+   bg         0 = no glass background (text only)  (default 1)
+   bar        0 = hide header (default 1)
+   title      header text (default الدردشة)
+   demo       1 = show sample messages
+   x,y,w,h    position/size in design px (1080 = full height landscape / full width vertical)
+   orient     auto | landscape | vertical
+ JS API: window.agentsiiChat.add({name, text, avatar, sys})
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  const u= vertical ? innerWidth/1080 : innerHeight/1080;
+  document.documentElement.style.setProperty('--u',u+'px');
+  if(get('bg','1')==='0') document.body.classList.add('nobg');
+  if(get('bar','1')==='0') document.body.classList.add('nobar');
+  document.getElementById('title').textContent=get('title','الدردشة');
+
+  const box=document.getElementById('box');
+  let dw,dh,dx,dy;
+  if(vertical){ dw=parseFloat(get('w',1000)); dh=parseFloat(get('h',560)); dx=parseFloat(get('x',40)); dy=parseFloat(get('y',1920-dh-300)); }
+  else { dw=parseFloat(get('w',520)); dh=parseFloat(get('h',640)); dx=parseFloat(get('x',1920-dw-40)); dy=parseFloat(get('y',(1080-dh)/2)); }
+  box.style.left=(dx*u)+'px'; box.style.top=(dy*u)+'px'; box.style.width=(dw*u)+'px'; box.style.height=(dh*u)+'px';
+
+  const list=document.getElementById('list');
+  const max=Math.max(1,parseInt(get('max','7'),10)||7);
+  const fade=parseFloat(get('fade','0'))||0;
+  const showEvents=get('events','1')==='1';
+  const showAv=get('avatars','1')==='1';
+
+  function add(m){
+    const el=document.createElement('div'); el.className='msg'+(m.sys?' sys':'');
+    const av=document.createElement('div'); av.className='av';
+    if(m.avatar && showAv){ const img=document.createElement('img'); img.src=m.avatar; img.referrerPolicy='no-referrer'; img.onerror=()=>{img.remove(); av.textContent=(m.name||'?').trim().charAt(0);}; av.appendChild(img); }
+    else av.textContent=(m.name||'•').trim().charAt(0);
+    const b=document.createElement('div'); b.className='bubble';
+    if(m.name){ const w=document.createElement('div'); w.className='who'; w.textContent=m.name; b.appendChild(w); }
+    const t=document.createElement('div'); t.className='text'; t.textContent=m.text||''; b.appendChild(t);
+    el.appendChild(av); el.appendChild(b);
+    list.appendChild(el);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('in')));
+    while(list.children.length>max) list.removeChild(list.firstChild);
+    if(fade>0) setTimeout(()=>{ el.classList.add('gone'); setTimeout(()=>el.remove(),650); }, fade*1000);
+  }
+  window.agentsiiChat={add};
+
+  const userName=d=>{ const us=d.user||{}; return us.nickname||d.nickname||us.uniqueId||d.uniqueId||''; };
+  const avatar=d=>{ const us=d.user||{}; const a=us.avatarThumb||us.profilePicture||d.profilePictureUrl; if(!a) return ''; if(typeof a==='string') return a; const l=a.urlList||a.url||a.urls; return Array.isArray(l)?l[0]:(l||''); };
+
+  if(get('tikfinity','0')==='1' || get('live','0')==='1'){
+    const port=get('port','21213');
+    function connect(){
+      let ws; try{ ws=new WebSocket('ws://127.0.0.1:'+port+'/'); }catch(e){ setTimeout(connect,3000); return; }
+      ws.onmessage=ev=>{
+        let m; try{ m=JSON.parse(ev.data); }catch(e){ return; }
+        const d=m.data||{};
+        switch(m.event){
+          case 'chat': add({name:userName(d), text:d.comment||d.content||'', avatar:avatar(d)}); break;
+          case 'follow': if(showEvents) add({name:userName(d), text:'تابع البث 💜', avatar:avatar(d), sys:true}); break;
+          case 'share': if(showEvents) add({name:userName(d), text:'شارك البث 🔁', avatar:avatar(d), sys:true}); break;
+          case 'gift': {
+            if(!showEvents) break;
+            const gtype=d.giftType!==undefined?d.giftType:(d.giftDetails&&d.giftDetails.giftType);
+            if(gtype===1 && !d.repeatEnd) return;
+            const cnt=d.repeatCount||1; const gname=d.giftName||(d.giftDetails&&d.giftDetails.giftName)||'هدية';
+            add({name:userName(d), text:'أرسل '+gname+(cnt>1?' ×\u2066'+cnt+'\u2069':'')+' 🎁', avatar:avatar(d), sys:true});
+            break; }
+        }
+      };
+      ws.onclose=()=>setTimeout(connect,3000);
+      ws.onerror=()=>{ try{ ws.close(); }catch(e){} };
+    }
+    connect();
+  }
+
+  if(get('demo','0')==='1'){
+    const demo=[
+      {name:'محمد', text:'السلام عليكم 👋'},
+      {name:'سارة', text:'وش الأداة اللي تسويها اليوم؟'},
+      {name:'أبو فهد', text:'شرح رهيب استمر 🔥'},
+      {name:'نورة', text:'تابعتك من فترة، محتوى قوي'},
+      {name:'خالد', text:'تابع البث 💜', sys:true},
+      {name:'ريم', text:'ممكن تسوي أداة للمونتاج؟'},
+    ];
+    let i=0; const tick=()=>{ add(demo[i++%demo.length]); setTimeout(tick, 1800); };
+    tick();
+  }
+})();
+</script>
+</body>
+</html>

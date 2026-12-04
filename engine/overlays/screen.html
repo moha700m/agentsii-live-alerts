@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — Screen</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  body{background:#04040A!important;position:relative}
+  /* ambient aurora background */
+  .bg{position:absolute;inset:0;overflow:hidden;background:
+     radial-gradient(120% 80% at 50% 110%,rgba(20,20,40,.9),#04040A 70%)}
+  .orb{position:absolute;border-radius:50%;filter:blur(calc(var(--u)*120));opacity:.55;will-change:transform}
+  .orb.a{width:calc(var(--u)*900);height:calc(var(--u)*900);left:calc(var(--u)*-250);top:calc(var(--u)*-300);
+    background:radial-gradient(circle,rgba(168,85,247,.55),rgba(168,85,247,0) 65%);
+    animation:driftA 26s ease-in-out infinite alternate}
+  .orb.b{width:calc(var(--u)*900);height:calc(var(--u)*900);right:calc(var(--u)*-300);bottom:calc(var(--u)*-350);
+    background:radial-gradient(circle,rgba(34,211,238,.42),rgba(34,211,238,0) 65%);
+    animation:driftB 30s ease-in-out infinite alternate}
+  @keyframes driftA{to{transform:translate(calc(var(--u)*160),calc(var(--u)*90)) scale(1.08)}}
+  @keyframes driftB{to{transform:translate(calc(var(--u)*-140),calc(var(--u)*-80)) scale(1.05)}}
+  .grid{position:absolute;inset:0;opacity:.35;
+    background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
+    background-size:calc(var(--u)*80) calc(var(--u)*80);
+    -webkit-mask:radial-gradient(ellipse at center,#000 20%,transparent 75%);mask:radial-gradient(ellipse at center,#000 20%,transparent 75%)}
+  .vig{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 50%,rgba(0,0,0,.55) 100%)}
+
+  #content{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:calc(var(--u)*30);text-align:center;padding:calc(var(--u)*40) calc(var(--u)*60) calc(var(--u)*230)}
+
+  .mark{position:relative;display:flex;align-items:center;justify-content:center}
+  .mark img{height:calc(var(--u)*190);width:auto;filter:drop-shadow(0 0 calc(var(--u)*40) rgba(139,92,246,.45));
+    animation:float 6s ease-in-out infinite alternate}
+  @keyframes float{to{transform:translateY(calc(var(--u)*-12))}}
+  .mark .halo{position:absolute;width:calc(var(--u)*520);height:calc(var(--u)*520);border-radius:50%;
+    background:radial-gradient(circle,rgba(120,100,255,.22),transparent 62%);z-index:-1}
+
+  .eyebrow{display:inline-flex;align-items:center;gap:calc(var(--u)*14);padding:calc(var(--u)*12) calc(var(--u)*28);
+    border-radius:99px;font-size:calc(var(--u)*30);font-weight:500;color:var(--text);letter-spacing:.01em}
+  .eyebrow .dot{width:calc(var(--u)*12);height:calc(var(--u)*12);border-radius:50%;background:var(--grad)}
+
+  h1{font-size:calc(var(--u)*104);font-weight:700;line-height:1.15;letter-spacing:-.01em;
+     background:linear-gradient(180deg,#FFFFFF 30%,rgba(255,255,255,.72));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{font-size:calc(var(--u)*40);font-weight:400;color:var(--muted);line-height:1.5;max-width:calc(var(--u)*1300)}
+
+  /* countdown */
+  .cd{display:flex;align-items:center;gap:calc(var(--u)*18);direction:ltr;margin-top:calc(var(--u)*10)}
+  .cd .cell{position:relative;min-width:calc(var(--u)*200);padding:calc(var(--u)*22) calc(var(--u)*26) calc(var(--u)*18);
+    border-radius:calc(var(--u)*34);display:flex;flex-direction:column;align-items:center;gap:calc(var(--u)*4)}
+  .cd .d{font-family:'PlexSans';font-weight:500;font-size:calc(var(--u)*112);line-height:1;letter-spacing:-.02em;
+    font-variant-numeric:tabular-nums;color:#fff;position:relative;height:1em;overflow:hidden;display:block;min-width:1.25em;text-align:center}
+  .cd .d span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    transition:transform 520ms var(--ease-out),opacity 520ms var(--ease-out),filter 520ms var(--ease-out)}
+  .cd .d span.exit{transform:translateY(-70%);opacity:0;filter:blur(6px)}
+  .cd .d span.enter{transform:translateY(70%);opacity:0;filter:blur(6px)}
+  .cd .lbl{font-size:calc(var(--u)*24);color:var(--muted);font-weight:500}
+  .cd .colon{font-family:'PlexSans';font-size:calc(var(--u)*96);font-weight:300;color:rgba(255,255,255,.35);margin-bottom:calc(var(--u)*30)}
+
+  .footer{position:absolute;left:0;right:0;bottom:calc(var(--u)*54);display:flex;flex-direction:column;align-items:center;gap:calc(var(--u)*14)}
+  .footer img{height:calc(var(--u)*62)}
+  .footer .h{font-family:'PlexSans';font-weight:500;font-size:calc(var(--u)*28);color:var(--muted);direction:ltr;letter-spacing:.02em}
+  .footer .line{width:calc(var(--u)*260);height:calc(var(--u)*3);border-radius:99px;background:var(--grad);
+    filter:drop-shadow(0 0 calc(var(--u)*10) rgba(99,102,241,.7))}
+
+  /* entrance */
+  .rise{opacity:0;transform:translateY(calc(var(--u)*26));animation:up 1000ms var(--ease-out) forwards}
+  @keyframes up{to{opacity:1;transform:none}}
+
+  /* vertical tweaks */
+  body.vertical h1{font-size:calc(var(--u)*104)}
+  body.vertical .mark img{height:calc(var(--u)*300)}
+  body.vertical .cd .cell{min-width:calc(var(--u)*230)}
+  body.vertical .footer{bottom:calc(var(--u)*260)}
+  body.vertical #content{padding-bottom:calc(var(--u)*520)}
+</style>
+</head>
+<body>
+  <div class="bg"><div class="orb a"></div><div class="orb b"></div><div class="grid"></div><div class="vig"></div></div>
+  <div id="content">
+    <div class="mark rise" style="animation-delay:100ms"><div class="halo"></div><img src="assets/logo.png" alt=""></div>
+    <div class="eyebrow glass rise" id="eyebrow" style="animation-delay:250ms"><span class="dot"></span><span id="eyebrowText"></span></div>
+    <h1 class="rise" id="title" style="animation-delay:380ms"></h1>
+    <div class="sub rise" id="sub" style="animation-delay:500ms"></div>
+    <div class="cd rise" id="cd" style="animation-delay:620ms"></div>
+  </div>
+  <div class="footer rise" style="animation-delay:760ms">
+    <div class="line"></div>
+    <img src="assets/wordmark.png" alt="Agentsii">
+    <div class="h" id="handle">@agentsii</div>
+  </div>
+<script>
+/*
+ screen.html — Starting soon / BRB / Ending (full screen, opaque)
+ URL params:
+   type       starting | brb | ending        (default: starting)
+   title      override main title
+   sub        override subtitle
+   tag        override small pill text above the title
+   countdown  MM:SS or seconds (e.g. 5:00 or 300). Omit or 0 = no countdown
+   done       text shown when countdown reaches zero (default depends on type)
+   handle     default @agentsii
+   orient     auto | landscape | vertical
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  document.body.classList.toggle('vertical',vertical);
+  const u = vertical ? innerWidth/1080 : innerHeight/1080;
+  document.documentElement.style.setProperty('--u',u+'px');
+
+  const T={
+    starting:{tag:'بث مباشر', title:'نبدأ بعد شوي', sub:'جهّز قهوتك وخلّك قريب، بنبني أدوات AI سوا', done:'يلا نبدأ!'},
+    brb:{tag:'استراحة قصيرة', title:'برجع بعد شوي', sub:'لا تطلع، ثواني وأكون عندك', done:'رجعت!'},
+    ending:{tag:'نهاية البث', title:'شكراً إنك كنت معنا', sub:'تابعنا عشان يوصلك كل جديد', done:'نشوفك في البث الجاي'}
+  };
+  const type=T[get('type','starting')]?get('type','starting'):'starting';
+  const t=T[type];
+  document.getElementById('title').textContent=get('title',t.title);
+  const sub=get('sub',t.sub);
+  document.getElementById('sub').textContent=sub;
+  if(!sub) document.getElementById('sub').style.display='none';
+  document.getElementById('eyebrowText').textContent=get('tag',t.tag);
+  document.getElementById('handle').textContent=get('handle','@agentsii');
+
+  // countdown
+  let raw=get('countdown','0').trim();
+  let secs=0;
+  if(raw.includes(':')){const p=raw.split(':').map(Number);secs=p.length===3?p[0]*3600+p[1]*60+p[2]:p[0]*60+p[1];}
+  else secs=parseInt(raw,10)||0;
+  const cd=document.getElementById('cd');
+  if(secs<=0){cd.style.display='none';return;}
+  const showH=secs>=3600;
+  const units=showH?[['h','ساعة'],['m','دقيقة'],['s','ثانية']]:[['m','دقيقة'],['s','ثانية']];
+  const cells={};
+  units.forEach((un,i)=>{
+    if(i){const c=document.createElement('div');c.className='colon';c.textContent=':';cd.appendChild(c);}
+    const cell=document.createElement('div');cell.className='cell glass gborder';
+    cell.innerHTML='<div class="d"><span></span></div><div class="lbl">'+un[1]+'</div>';
+    cd.appendChild(cell);cells[un[0]]=cell.querySelector('.d span');
+  });
+  const prev={};
+  function setDigit(k,v){
+    const txt=String(v).padStart(2,'0');
+    if(prev[k]===txt) return;
+    const el=cells[k];
+    if(prev[k]!==undefined){
+      el.classList.add('exit');
+      setTimeout(()=>{
+        el.textContent=txt;el.style.transition='none';el.classList.remove('exit');el.classList.add('enter');
+        void el.offsetWidth;el.style.transition='';el.classList.remove('enter');
+      },300);
+    } else el.textContent=txt;
+    prev[k]=txt;
+  }
+  const end=Date.now()+secs*1000;
+  function tick(){
+    const left=Math.max(0,Math.round((end-Date.now())/1000));
+    const h=Math.floor(left/3600), m=Math.floor(left%3600/60), s=left%60;
+    if(showH) setDigit('h',h);
+    setDigit('m',m); setDigit('s',s);
+    if(left<=0){
+      clearInterval(iv);
+      document.getElementById('title').textContent=get('done',t.done);
+      cd.style.transition='opacity 600ms var(--ease-out)';cd.style.opacity='.35';
+    }
+  }
+  tick();
+  const iv=setInterval(tick,250);
+})();
+</script>
+</body>
+</html>

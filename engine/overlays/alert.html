@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — Alerts</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  #stage{position:absolute;inset:0}
+  #alert{
+    position:absolute;
+    display:flex;align-items:center;direction:rtl;
+    gap:calc(var(--u)*28);
+    padding:calc(var(--u)*20) calc(var(--u)*24) calc(var(--u)*20) calc(var(--u)*60);
+    border-radius:calc(var(--u)*60);
+
+    opacity:0;transform:translateY(calc(var(--u)*-30)) scale(.92);
+    filter:blur(10px);
+    transition:opacity 420ms var(--ease-out),transform 620ms var(--ease-spring),filter 420ms var(--ease-out);
+    will-change:transform,opacity;
+  }
+  #alert.show{opacity:1;transform:none;filter:blur(0)}
+  #alert.hide{opacity:0;transform:translateY(calc(var(--u)*-18)) scale(.96);filter:blur(8px);
+    transition:opacity 360ms ease,transform 420ms ease,filter 360ms ease}
+
+  .icon{position:relative;flex:none;width:calc(var(--u)*112);height:calc(var(--u)*112);border-radius:50%;
+    display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(135deg,rgba(168,85,247,.28),rgba(34,211,238,.22));
+    border:1px solid rgba(255,255,255,.14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 calc(var(--u)*30) rgba(120,100,255,.35)}
+  .icon svg{width:52%;height:52%;display:block}
+  .icon .ring{position:absolute;inset:calc(var(--u)*-6);border-radius:50%;padding:2px;background:var(--grad);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.9}
+  #alert.show .icon{animation:pop 700ms var(--ease-spring) 120ms both}
+  @keyframes pop{0%{transform:scale(.6)}100%{transform:scale(1)}}
+
+  .txt{display:flex;flex-direction:column;gap:calc(var(--u)*4);flex:none;min-width:calc(var(--u)*170);align-items:flex-start}
+  .kind{font-size:calc(var(--u)*26);font-weight:500;letter-spacing:.01em;display:flex;align-items:center;gap:calc(var(--u)*10);justify-content:flex-start}
+  .kind img{height:calc(var(--u)*28);width:auto}
+  .kind span{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .name{font-size:calc(var(--u)*46);font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3;direction:ltr;text-align:right}
+  .detail{font-size:calc(var(--u)*28);font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  .brand{display:flex;align-items:center;flex:none;padding-right:calc(var(--u)*26);margin-right:calc(var(--u)*4);
+    border-right:1px solid rgba(255,255,255,.12);opacity:.85}
+  .brand img{height:calc(var(--u)*40);width:auto}
+
+  #alert .accent{position:absolute;left:calc(var(--u)*60);right:calc(var(--u)*60);bottom:calc(var(--u)*-1.5);
+    height:calc(var(--u)*3);border-radius:99px;background:var(--grad);filter:drop-shadow(0 0 calc(var(--u)*10) rgba(99,102,241,.75));
+    transform:scaleX(0);transition:transform 900ms var(--ease-out) 250ms}
+  #alert.show .accent{transform:scaleX(1)}
+
+  /* particles */
+  .p{position:absolute;pointer-events:none;border-radius:50%;background:var(--c);opacity:0;
+     animation:fly var(--d) var(--ease-out) forwards}
+  @keyframes fly{0%{opacity:0;transform:translate(0,0) scale(.4)}15%{opacity:1}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(1)}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="alert" class="glass gborder">
+    <div class="sweep"></div>
+    <div class="icon"><span class="ring"></span><span id="ico"></span></div>
+    <div class="txt">
+      <div class="kind"><img src="assets/logo.png" alt=""><span id="kind"></span></div>
+      <div class="name" id="name"></div>
+      <div class="detail" id="detail"></div>
+    </div>
+    <div class="accent"></div>
+  </div>
+</div>
+<script>
+/*
+ alert.html — follow / gift / like / share alert (transparent)
+ URL params:
+   pos        top | bottom | center            (default: top)
+   align      center | right | left            (default: center)   (right = يمين الشاشة)
+   offset     distance from edge (design px)   (default: 60)
+   duration   seconds the alert stays          (default: 5)
+   demo       1 = loop fake alerts every ~8s   (default: 0)
+   tikfinity  1 = listen to TikFinity Desktop Event API ws://127.0.0.1:21213/
+   port       TikFinity websocket port         (default: 21213)
+   likes      show like alerts from TikFinity  (default: 0, likes are noisy)
+   follow_text / gift_text / like_text / share_text   override the small label
+   orient     auto | landscape | vertical
+   scale      multiplier
+ Keys (when the source is interactive / opened in a browser): 1 follow, 2 gift, 3 like, 4 share
+ JS API: window.agentsiiAlert({type:'gift', name:'محمد', detail:'وردة ×3'})
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  document.body.classList.toggle('vertical',vertical);
+  const scale=parseFloat(get('scale','1'))||1;
+  const u=(vertical ? innerWidth/1080 : innerHeight/1080)*scale;
+  document.documentElement.style.setProperty('--u',u+'px');
+
+  const el=document.getElementById('alert');
+  const pos=get('pos','top'), align=get('align','center');
+  const off=parseFloat(get('offset','60'))*u;
+  if(pos==='bottom'){el.style.bottom=off+'px';}
+  else if(pos==='center'){el.style.top='50%';}
+  else{el.style.top=off+'px';}
+  if(align==='right'){el.style.right=off+'px';}
+  else if(align==='left'){el.style.left=off+'px';}
+  else{el.style.left='50%';}
+  // compose centering transforms with animation states via CSS variables
+  const cx = align==='center' ? '-50%' : '0px';
+  const cy = pos==='center' ? '-50%' : '0px';
+  el.style.setProperty('margin','0');
+  const base=`translate(${cx},${cy})`;
+  el.animate; // noop
+  const styleFix=document.createElement('style');
+  styleFix.textContent=`#alert{transform:${base} translateY(calc(var(--u)*-30)) scale(.92)}
+    #alert.show{transform:${base}}
+    #alert.hide{transform:${base} translateY(calc(var(--u)*-18)) scale(.96)}`;
+  document.head.appendChild(styleFix);
+
+  const ICONS={
+    follow:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="4"/><path d="M3 21c0-3.9 3.1-7 7-7 1.3 0 2.5.3 3.5.9"/><path d="M19 14v6M16 17h6"/></svg>',
+    gift:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13"/><path d="M12 8c-1.5-3.5-6-3.5-6-1s4 1 6 1zM12 8c1.5-3.5 6-3.5 6-1s-4 1-6 1z"/></svg>',
+    like:'<svg viewBox="0 0 24 24" fill="#fff" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"><path d="M12 21s-7.5-4.6-9.5-9.2C1.2 8.6 3.1 5 6.6 5c2 0 3.4 1 4.4 2.4l1 1.3 1-1.3C14 6 15.4 5 17.4 5c3.5 0 5.4 3.6 4.1 6.8C19.5 16.4 12 21 12 21z"/></svg>',
+    share:'<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4M12 2v13"/></svg>'
+  };
+  const LABEL={
+    follow:get('follow_text','متابع جديد'),
+    gift:get('gift_text','أرسل هدية'),
+    like:get('like_text','أرسل لايكات'),
+    share:get('share_text','شارك البث')
+  };
+  const dur=Math.max(1.5,parseFloat(get('duration','5')))*1000;
+  const queue=[];let busy=false;
+
+  function particles(){
+    const r=el.getBoundingClientRect();
+    const colors=['#A855F7','#818CF8','#38BDF8','#22D3EE','#FFFFFF'];
+    for(let i=0;i<14;i++){
+      const p=document.createElement('i');p.className='p';
+      const size=(4+Math.random()*7)*u;
+      p.style.width=p.style.height=size+'px';
+      p.style.left=(r.left+r.width*(0.15+Math.random()*0.7))+'px';
+      p.style.top=(r.top+r.height*0.5)+'px';
+      p.style.setProperty('--c',colors[i%colors.length]);
+      p.style.setProperty('--dx',((Math.random()-.5)*420*u)+'px');
+      p.style.setProperty('--dy',((Math.random()-.8)*260*u)+'px');
+      p.style.setProperty('--d',(900+Math.random()*700)+'ms');
+      document.body.appendChild(p);setTimeout(()=>p.remove(),1800);
+    }
+  }
+
+  function show(a){queue.push(a);pump();}
+  function pump(){
+    if(busy||!queue.length) return;
+    busy=true;
+    const a=queue.shift();
+    const type=ICONS[a.type]?a.type:'follow';
+    document.getElementById('ico').innerHTML=ICONS[type];
+    document.getElementById('kind').textContent=a.label||LABEL[type];
+    document.getElementById('name').textContent=a.name||'';
+    const d=document.getElementById('detail');
+    d.textContent=a.detail||'';d.style.display=a.detail?'':'none';
+    el.classList.remove('hide');
+    void el.offsetWidth;
+    el.classList.add('show');
+    setTimeout(particles,260);
+    setTimeout(()=>{
+      el.classList.add('hide');el.classList.remove('show');
+      setTimeout(()=>{el.classList.remove('hide');busy=false;pump();},450);
+    },dur);
+  }
+  window.agentsiiAlert=show;
+
+  // keyboard demo
+  const demoNames=['محمد','سارة','أبو فهد','نورة','خالد','ريم'];
+  const gifts=['وردة ×\u20661\u2069','أسد ×\u20661\u2069','قلب ×\u20665\u2069','تيجان ×\u20662\u2069'];
+  const rnd=a=>a[Math.floor(Math.random()*a.length)];
+  addEventListener('keydown',e=>{
+    const m={'1':'follow','2':'gift','3':'like','4':'share'};
+    if(m[e.key]) show({type:m[e.key],name:rnd(demoNames),detail:e.key==='2'?rnd(gifts):''});
+  });
+
+  if(get('demo','0')==='1'){
+    const seq=['follow','gift','like','share'];let k=0;
+    const fire=()=>{const t=seq[k++%seq.length];show({type:t,name:rnd(demoNames),detail:t==='gift'?rnd(gifts):''});};
+    setTimeout(fire,600);
+    setInterval(fire,dur+2600);
+  }
+
+  // TikFinity Desktop local Event API
+  if(get('tikfinity','0')==='1' || get('live','0')==='1'){
+    const port=get('port','21213');
+    const likesOn=get('likes','0')==='1';
+    const userName=d=>{
+      const us=d.user||{};
+      return us.nickname||d.nickname||us.uniqueId||d.uniqueId||'';
+    };
+    function connect(){
+      let ws;
+      try{ws=new WebSocket('ws://127.0.0.1:'+port+'/');}catch(e){setTimeout(connect,3000);return;}
+      ws.onmessage=ev=>{
+        let m;try{m=JSON.parse(ev.data);}catch(e){return;}
+        const d=m.data||{};
+        switch(m.event){
+          case 'follow': show({type:'follow',name:userName(d)});break;
+          case 'share': show({type:'share',name:userName(d)});break;
+          case 'gift': {
+            // streak gifts: only alert when the streak ends (repeatEnd) or non-streak gifts
+            const gtype=d.giftType!==undefined?d.giftType:(d.giftDetails&&d.giftDetails.giftType);
+            if(gtype===1 && !d.repeatEnd) return;
+            const cnt=d.repeatCount||1;
+            const gname=d.giftName||(d.giftDetails&&d.giftDetails.giftName)||'هدية';
+            show({type:'gift',name:userName(d),detail:gname+(cnt>1?' ×\u2066'+cnt+'\u2069':'')});
+            break;}
+          case 'like': if(likesOn) show({type:'like',name:userName(d),detail:(d.likeCount?('\u2066×'+d.likeCount+'\u2069'):'')});break;
+        }
+      };
+      ws.onclose=()=>setTimeout(connect,3000);
+      ws.onerror=()=>{try{ws.close();}catch(e){}};
+    }
+    connect();
+  }
+})();
+</script>
+</body>
+</html>

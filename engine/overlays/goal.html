@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — Goal bar</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  #stage{position:absolute;inset:0}
+  #goal{
+    position:absolute;
+    width:calc(var(--u)*760);
+    padding:calc(var(--u)*24) calc(var(--u)*32) calc(var(--u)*28);
+    border-radius:calc(var(--u)*34);
+    display:flex;flex-direction:column;gap:calc(var(--u)*18);
+    opacity:0;transform:translateY(calc(var(--u)*24));
+    animation:up 900ms var(--ease-out) 150ms forwards;
+  }
+  @keyframes up{to{opacity:1;transform:none}}
+  .head{display:flex;align-items:center;justify-content:space-between;gap:calc(var(--u)*20);direction:rtl}
+  .title{display:flex;align-items:center;gap:calc(var(--u)*14);font-size:calc(var(--u)*34);font-weight:600;color:#fff}
+  .title img{height:calc(var(--u)*40);width:auto}
+  .count{display:flex;align-items:baseline;gap:calc(var(--u)*8);direction:ltr;font-family:'PlexSans';font-variant-numeric:tabular-nums}
+  .count .cur{font-size:calc(var(--u)*40);font-weight:600;color:#fff}
+  .count .sep{font-size:calc(var(--u)*30);color:rgba(255,255,255,.35);font-weight:300}
+  .count .goal{font-size:calc(var(--u)*30);font-weight:500;color:var(--muted)}
+
+  .track{position:relative;height:calc(var(--u)*22);border-radius:99px;background:rgba(255,255,255,.08);
+    box-shadow:inset 0 1px 2px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.06);overflow:hidden;direction:rtl}
+  .fill{position:absolute;top:0;bottom:0;right:0;width:0%;border-radius:99px;background:var(--grad);
+    transition:width 1200ms var(--ease-out);
+    box-shadow:0 0 calc(var(--u)*18) rgba(99,102,241,.65)}
+  .fill::after{content:"";position:absolute;inset:0;border-radius:inherit;
+    background:linear-gradient(180deg,rgba(255,255,255,.32),rgba(255,255,255,0) 55%)}
+  .fill .shine{position:absolute;top:0;bottom:0;width:30%;
+    background:linear-gradient(100deg,rgba(255,255,255,0),rgba(255,255,255,.45),rgba(255,255,255,0));
+    animation:sh 3.6s var(--ease-io) infinite}
+  @keyframes sh{0%{transform:translateX(-120%)}60%,100%{transform:translateX(420%)}}
+  .pct{position:absolute;left:calc(var(--u)*32);bottom:calc(var(--u)*-0);display:none}
+
+  .foot{display:flex;justify-content:space-between;align-items:center;direction:rtl;font-size:calc(var(--u)*24);color:var(--muted)}
+  .foot .p{font-family:'PlexSans';font-weight:600;direction:ltr;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;font-size:calc(var(--u)*26)}
+
+  #goal.done .fill{animation:glow 1.6s ease-in-out infinite alternate}
+  @keyframes glow{to{box-shadow:0 0 calc(var(--u)*34) rgba(34,211,238,.9)}}
+
+  body.vertical #goal{width:calc(var(--u)*900)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="goal" class="glass gborder">
+    <div class="sweep"></div>
+    <div class="head">
+      <div class="title"><img src="assets/logo.png" alt=""><span id="label">هدف المتابعين</span></div>
+      <div class="count"><span class="cur" id="cur">0</span><span class="sep">/</span><span class="goal" id="goalN">100</span></div>
+    </div>
+    <div class="track"><div class="fill" id="fill"><div class="shine"></div></div></div>
+    <div class="foot"><span id="remain"></span><span class="p" id="pct">0%</span></div>
+  </div>
+</div>
+<script>
+/*
+ goal.html — goal bar (followers / likes / gifts), transparent
+ URL params:
+   type      followers | likes | gifts | custom     (default: followers) — sets default label
+   label     override label text
+   current   starting value                          (default: 0)
+   goal      target value                            (default: 100)
+   pos       top | bottom                            (default: top)
+   align     center | right | left                   (default: right)
+   offset    distance from edges (design px)         (default: 48)
+   tikfinity 1 = count live from TikFinity Desktop ws://127.0.0.1:21213/
+             followers: +1 per follow; likes: +likeCount per like; gifts: +coins
+   port      TikFinity port (default 21213)
+   width     bar width in design px (default 760 landscape / 900 vertical)
+   scale     multiplier
+   orient    auto | landscape | vertical
+ JS API: window.agentsiiGoal.set(n) / .add(n)
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  document.body.classList.toggle('vertical',vertical);
+  const scale=parseFloat(get('scale','1'))||1;
+  const u=(vertical ? innerWidth/1080 : innerHeight/1080)*scale;
+  document.documentElement.style.setProperty('--u',u+'px');
+
+  const type=get('type','followers');
+  const labels={followers:'هدف المتابعين',likes:'هدف اللايكات',gifts:'هدف الهدايا',custom:'الهدف'};
+  document.getElementById('label').textContent=get('label',labels[type]||labels.custom);
+
+  const g=document.getElementById('goal');
+  const off=parseFloat(get('offset','48'))*u;
+  const pos=get('pos','top'), align=get('align', vertical?'center':'right');
+  if(pos==='bottom') g.style.bottom=off+'px'; else g.style.top=off+'px';
+  if(align==='left') g.style.left=off+'px';
+  else if(align==='center'){g.style.left='50%';g.style.marginLeft='calc(var(--u)*'+( -(parseFloat(get('width',vertical?900:760)))/2 )+')';}
+  else g.style.right=off+'px';
+  if(q.has('width')) g.style.width='calc(var(--u)*'+parseFloat(q.get('width'))+')';
+
+  let goal=Math.max(1,parseFloat(get('goal','100'))||100);
+  let cur=Math.max(0,parseFloat(get('current','0'))||0);
+  let shown=0;
+  const fmt=n=>Math.round(n).toLocaleString('en-US');
+  const curEl=document.getElementById('cur'), fill=document.getElementById('fill'), pctEl=document.getElementById('pct'), remEl=document.getElementById('remain');
+  document.getElementById('goalN').textContent=fmt(goal);
+
+  function render(v){
+    curEl.textContent=fmt(v);
+    const p=Math.min(1,v/goal);
+    fill.style.width=(p*100)+'%';
+    pctEl.textContent=Math.round(p*100)+'%';
+    const left=Math.max(0,goal-v);
+    remEl.textContent = left>0 ? ('باقي \u2066'+fmt(left)+'\u2069') : 'تحقق الهدف 🎉';
+    g.classList.toggle('done',v>=goal);
+  }
+  // smooth count-up
+  let raf;
+  function animateTo(){
+    cancelAnimationFrame(raf);
+    const from=shown, to=cur, t0=performance.now(), D=1100;
+    const step=t=>{
+      const k=Math.min(1,(t-t0)/D); const e=1-Math.pow(1-k,4);
+      shown=from+(to-from)*e; render(shown);
+      if(k<1) raf=requestAnimationFrame(step);
+    };
+    raf=requestAnimationFrame(step);
+  }
+  setTimeout(animateTo,500);
+  window.agentsiiGoal={set(n){cur=Math.max(0,+n||0);animateTo();},add(n){cur=Math.max(0,cur+(+n||0));animateTo();}};
+
+  if(get('tikfinity','0')==='1' || get('live','0')==='1'){
+    const port=get('port','21213');
+    function connect(){
+      let ws;try{ws=new WebSocket('ws://127.0.0.1:'+port+'/');}catch(e){setTimeout(connect,3000);return;}
+      ws.onmessage=ev=>{
+        let m;try{m=JSON.parse(ev.data);}catch(e){return;}
+        const d=m.data||{};
+        if(type==='followers'&&m.event==='follow') window.agentsiiGoal.add(1);
+        else if(type==='likes'&&m.event==='like') window.agentsiiGoal.add(d.likeCount||1);
+        else if(type==='gifts'&&m.event==='gift'){
+          const gtype=d.giftType!==undefined?d.giftType:(d.giftDetails&&d.giftDetails.giftType);
+          if(gtype===1 && !d.repeatEnd) return;
+          const coins=d.diamondCount||(d.giftDetails&&d.giftDetails.diamondCount)||1;
+          window.agentsiiGoal.add(coins*(d.repeatCount||1));
+        }
+      };
+      ws.onclose=()=>setTimeout(connect,3000);
+      ws.onerror=()=>{try{ws.close();}catch(e){}};
+    }
+    connect();
+  }
+})();
+</script>
+</body>
+</html>

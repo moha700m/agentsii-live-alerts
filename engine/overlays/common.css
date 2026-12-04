@@ -1,0 +1,64 @@
+/* agentsii LIVE overlays — shared design system */
+@font-face{font-family:'PlexAr';src:url('fonts/IBMPlexSansArabic-Regular.woff2') format('woff2');font-weight:400;font-display:block}
+@font-face{font-family:'PlexAr';src:url('fonts/IBMPlexSansArabic-Medium.woff2') format('woff2');font-weight:500;font-display:block}
+@font-face{font-family:'PlexAr';src:url('fonts/IBMPlexSansArabic-SemiBold.woff2') format('woff2');font-weight:600;font-display:block}
+@font-face{font-family:'PlexAr';src:url('fonts/IBMPlexSansArabic-Bold.woff2') format('woff2');font-weight:700;font-display:block}
+@font-face{font-family:'PlexSans';src:url('fonts/IBMPlexSans.woff2') format('woff2');font-weight:100 700;font-display:block}
+
+:root{
+  --violet:#A855F7; --indigo:#6366F1; --sky:#38BDF8; --cyan:#22D3EE;
+  --grad:linear-gradient(90deg,#A855F7 0%,#6366F1 45%,#38BDF8 75%,#22D3EE 100%);
+  --grad-v:linear-gradient(180deg,#A855F7 0%,#6366F1 45%,#38BDF8 75%,#22D3EE 100%);
+  --glass:rgba(10,10,16,.62);
+  --glass-2:rgba(14,14,22,.55);
+  --hairline:rgba(255,255,255,.10);
+  --text:#F5F5F7; --muted:rgba(245,245,247,.62);
+  --ease-out:cubic-bezier(.23,1,.32,1);
+  --ease-io:cubic-bezier(.77,0,.175,1);
+  --ease-spring:cubic-bezier(.34,1.3,.64,1);
+  --u:1px; /* design unit, set per orientation */
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:transparent!important;overflow:hidden}
+body{font-family:'PlexAr','PlexSans',system-ui,sans-serif;color:var(--text);-webkit-font-smoothing:antialiased;direction:rtl}
+
+/* glass material: translucent, bright top edge, soft shadow */
+.glass{
+  position:relative;
+  background:
+    linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0) 45%),
+    var(--glass);
+  backdrop-filter:blur(28px) saturate(170%);
+  -webkit-backdrop-filter:blur(28px) saturate(170%);
+  border:1px solid var(--hairline);
+  box-shadow:0 24px 60px rgba(0,0,0,.45), 0 2px 8px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.12);
+}
+/* gradient hairline border */
+.gborder::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;
+  background:var(--grad);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  opacity:.85;pointer-events:none;
+}
+/* light sweep across a surface */
+.sweep{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.sweep::after{
+  content:"";position:absolute;top:-50%;bottom:-50%;width:35%;
+  background:linear-gradient(100deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.10) 50%,rgba(255,255,255,0) 100%);
+  transform:translateX(-160%) skewX(-18deg);
+  animation:sweep 7s var(--ease-io) infinite;
+}
+@keyframes sweep{0%,55%{transform:translateX(-160%) skewX(-18deg)}85%,100%{transform:translateX(420%) skewX(-18deg)}}
+
+.live{display:inline-flex;align-items:center;gap:.45em;font-family:'PlexSans','PlexAr';font-weight:600;letter-spacing:.12em;font-size:.62em;direction:ltr}
+.live i{width:.55em;height:.55em;border-radius:50%;background:#FF3B5C;box-shadow:0 0 0 0 rgba(255,59,92,.6);animation:pulse 2.2s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,59,92,.55)}70%{box-shadow:0 0 0 .9em rgba(255,59,92,0)}100%{box-shadow:0 0 0 0 rgba(255,59,92,0)}}
+
+.wm{display:block;height:auto}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.num{font-family:'PlexSans','PlexAr';font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}

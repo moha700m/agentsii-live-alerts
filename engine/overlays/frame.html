@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — Frame</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  #stage{position:absolute;inset:0}
+  #frame{
+    position:absolute;
+    border-radius:calc(var(--u)*var(--r));
+    opacity:0;transform:scale(.985);
+    animation:in 900ms var(--ease-out) 120ms forwards;
+  }
+  @keyframes in{to{opacity:1;transform:none}}
+
+  /* gradient ring */
+  .ring{position:absolute;inset:0;border-radius:inherit;padding:calc(var(--u)*var(--bw));
+    background:linear-gradient(135deg,#A855F7 0%,#6366F1 40%,#38BDF8 75%,#22D3EE 100%);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+  .glow{position:absolute;inset:calc(var(--u)*-2);border-radius:inherit;pointer-events:none;
+    box-shadow:0 0 calc(var(--u)*34) rgba(120,100,255,.35), inset 0 0 calc(var(--u)*26) rgba(56,189,248,.18)}
+
+  /* moving light along the border */
+  .runner{position:absolute;inset:0;border-radius:inherit;padding:calc(var(--u)*var(--bw));pointer-events:none;
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask-composite:exclude;}
+  .runner::before{content:"";position:absolute;inset:-60%;
+    background:conic-gradient(from var(--ang,0deg),rgba(255,255,255,0) 0deg,rgba(255,255,255,0) 300deg,rgba(255,255,255,.95) 340deg,rgba(255,255,255,0) 360deg);
+    animation:spin 9s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* corner ticks (camera style) */
+  .corner{position:absolute;width:calc(var(--u)*54);height:calc(var(--u)*54);pointer-events:none;display:none}
+  .corner::before,.corner::after{content:"";position:absolute;background:#fff;border-radius:99px;box-shadow:0 0 calc(var(--u)*10) rgba(255,255,255,.6)}
+  .corner::before{width:100%;height:calc(var(--u)*4)}
+  .corner::after{height:100%;width:calc(var(--u)*4)}
+  .tl{top:calc(var(--u)*-10);left:calc(var(--u)*-10)} .tl::before{top:0;left:0} .tl::after{top:0;left:0}
+  .tr{top:calc(var(--u)*-10);right:calc(var(--u)*-10)} .tr::before{top:0;right:0} .tr::after{top:0;right:0}
+  .bl{bottom:calc(var(--u)*-10);left:calc(var(--u)*-10)} .bl::before{bottom:0;left:0} .bl::after{bottom:0;left:0}
+  .br{bottom:calc(var(--u)*-10);right:calc(var(--u)*-10)} .br::before{bottom:0;right:0} .br::after{bottom:0;right:0}
+  body.corners .corner{display:block}
+
+  /* label chip */
+  .chip{position:absolute;display:flex;align-items:center;gap:calc(var(--u)*12);direction:rtl;
+    padding:calc(var(--u)*10) calc(var(--u)*22) calc(var(--u)*10) calc(var(--u)*18);border-radius:99px;
+    font-size:calc(var(--u)*28);font-weight:500;white-space:nowrap}
+  .chip img{height:calc(var(--u)*34);width:auto}
+  .chip.top{top:0;right:calc(var(--u)*40);transform:translateY(-50%)}
+  .chip.bottom{bottom:0;left:50%;transform:translate(-50%,50%)}
+  .chip .rec{width:calc(var(--u)*12);height:calc(var(--u)*12);border-radius:50%;background:#FF3B5C;animation:pulse 2.2s ease-out infinite}
+
+  /* chat header bar */
+  .bar{position:absolute;top:0;left:0;right:0;height:calc(var(--u)*84);display:none;align-items:center;justify-content:space-between;
+    padding:0 calc(var(--u)*30);direction:rtl;border-radius:calc(var(--u)*var(--r)) calc(var(--u)*var(--r)) 0 0;
+    background:linear-gradient(180deg,rgba(12,12,20,.82),rgba(12,12,20,.62));
+    backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+    border-bottom:1px solid rgba(255,255,255,.08)}
+  .bar .t{display:flex;align-items:center;gap:calc(var(--u)*14);font-size:calc(var(--u)*32);font-weight:600}
+  .bar .t img{height:calc(var(--u)*40)}
+  .bar .dots{display:flex;gap:calc(var(--u)*10);direction:ltr}
+  .bar .dots i{width:calc(var(--u)*12);height:calc(var(--u)*12);border-radius:50%;background:rgba(255,255,255,.25)}
+  .bar .dots i:first-child{background:var(--violet)}
+  body.chat .bar{display:flex}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="frame">
+    <div class="glow"></div>
+    <div class="ring"></div>
+    <div class="runner" id="runner"></div>
+    <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+    <div class="bar"><div class="t"><img src="assets/logo.png" alt=""><span id="barText">الدردشة</span></div><div class="dots"><i></i><i></i><i></i></div></div>
+    <div class="chip glass gborder" id="chip"><img src="assets/logo.png" alt=""><span id="chipText">الكاميرا</span></div>
+  </div>
+</div>
+<script>
+/*
+ frame.html — camera frame / chat box frame (transparent center)
+ URL params:
+   kind     camera | chat                 (default: camera)
+   label    chip / header text            (default: camera «الكاميرا», chat «الدردشة»)
+   x, y     position of the frame's top-left, in design px (1080 = full height in landscape, full width in vertical)
+            default: camera → bottom-left; chat → right side
+   w, h     frame size in design px       (default camera 480x270 landscape; chat 420x640)
+   radius   corner radius                 (default: 36)
+   border   border thickness              (default: 4)
+   corners  1 = show camera corner ticks  (default: 0)
+   motion   1/0 moving light on border    (default: 1)
+   chip     top | bottom | none           (default: bottom for camera, none for chat)
+   inset    default margin from edges     (default: 40)
+   orient   auto | landscape | vertical
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  document.body.classList.toggle('vertical',vertical);
+  const u= vertical ? innerWidth/1080 : innerHeight/1080;
+  const R=document.documentElement.style;
+  R.setProperty('--u',u+'px');
+
+  const kind=get('kind','camera');
+  document.body.classList.toggle('chat',kind==='chat');
+  document.body.classList.toggle('corners',get('corners','0')==='1');
+  R.setProperty('--r',parseFloat(get('radius','36')));
+  R.setProperty('--bw',parseFloat(get('border','4')));
+  if(get('motion','1')==='0') document.getElementById('runner').style.display='none';
+
+  const inset=parseFloat(get('inset','40'));
+  let dw,dh,dx,dy;
+  if(kind==='chat'){
+    dw=parseFloat(get('w', vertical? 1000 : 440));
+    dh=parseFloat(get('h', vertical? 520 : 700));
+    dx=parseFloat(get('x', vertical? 40 : (1920 - dw - inset)));
+    dy=parseFloat(get('y', vertical? (1920 - dh - 300) : (1080 - dh)/2 ));
+  }else{
+    dw=parseFloat(get('w', vertical? 420 : 480));
+    dh=parseFloat(get('h', vertical? 560 : 270));
+    dx=parseFloat(get('x', inset));
+    dy=parseFloat(get('y', (vertical?1920:1080) - dh - (vertical?300:inset) ));
+  }
+  const f=document.getElementById('frame');
+  f.style.left=(dx*u)+'px';f.style.top=(dy*u)+'px';f.style.width=(dw*u)+'px';f.style.height=(dh*u)+'px';
+
+  const chip=document.getElementById('chip');
+  const chipPos=get('chip', kind==='chat'?'none':'bottom');
+  chip.classList.remove('top','bottom');
+  if(chipPos==='none'||kind==='chat') chip.style.display='none'; else chip.classList.add(chipPos);
+  const label=get('label', kind==='chat'?'الدردشة':'الكاميرا');
+  document.getElementById('chipText').textContent=label;
+  document.getElementById('barText').textContent=label;
+})();
+</script>
+</body>
+</html>

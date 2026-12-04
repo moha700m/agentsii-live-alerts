@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>agentsii — حزمة أوفرلاي البث</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  html,body{background:#04040A!important;overflow:auto;height:auto;min-height:100%}
+  body{position:relative}
+  .bg{position:fixed;inset:0;z-index:-1;background:#04040A}
+  .bg::before{content:"";position:absolute;width:900px;height:900px;left:-250px;top:-350px;border-radius:50%;filter:blur(120px);
+    background:radial-gradient(circle,rgba(168,85,247,.35),transparent 65%)}
+  .bg::after{content:"";position:absolute;width:900px;height:900px;right:-300px;bottom:-400px;border-radius:50%;filter:blur(120px);
+    background:radial-gradient(circle,rgba(34,211,238,.25),transparent 65%)}
+  .wrap{max-width:1180px;margin:0 auto;padding:56px 24px 80px}
+  header{display:flex;flex-direction:column;align-items:center;text-align:center;gap:18px;margin-bottom:48px}
+  header img.logo{height:110px}
+  header img.wm{height:54px}
+  header p{color:var(--muted);font-size:20px;max-width:720px;line-height:1.7}
+  h2{font-size:26px;font-weight:600;margin:44px 0 18px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:20px}
+  .card{border-radius:26px;padding:16px;display:flex;flex-direction:column;gap:12px}
+  .thumb{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:
+     linear-gradient(135deg,#1b1e2a,#2a2f3d);border:1px solid rgba(255,255,255,.06)}
+  .thumb iframe{position:absolute;top:0;left:0;width:1920px;height:1080px;border:0;transform-origin:0 0;pointer-events:none}
+  .thumb.v iframe{width:1080px;height:1920px}
+  .card h3{font-size:20px;font-weight:600}
+  .card .d{font-size:15px;color:var(--muted);line-height:1.6}
+  .row{display:flex;gap:8px;align-items:center;direction:ltr}
+  .row input{flex:1;min-width:0;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e5e7eb;
+    border-radius:12px;padding:10px 12px;font-family:'PlexSans',monospace;font-size:13px}
+  button,.btn{cursor:pointer;border:0;border-radius:12px;padding:10px 16px;font-family:'PlexAr';font-weight:500;font-size:15px;color:#fff;
+    background:var(--grad);transition:transform 120ms var(--ease-out),opacity 120ms}
+  button:active,.btn:active{transform:scale(.97)}
+  .btn.ghost{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12)}
+  .links{display:flex;gap:8px;flex-wrap:wrap}
+  table{width:100%;border-collapse:collapse;font-size:15px}
+  td,th{padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.07);text-align:right;vertical-align:top}
+  th{color:var(--muted);font-weight:500}
+  code{font-family:'PlexSans',monospace;direction:ltr;unicode-bidi:isolate;background:rgba(255,255,255,.06);padding:2px 7px;border-radius:7px;font-size:14px}
+  ol{padding-right:22px;line-height:2;font-size:17px}
+  .note{border-radius:20px;padding:18px 22px;color:var(--muted);line-height:1.8;font-size:16px}
+  footer{margin-top:60px;text-align:center;color:var(--muted);font-size:14px;direction:ltr}
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="wrap">
+  <header>
+    <img class="logo" src="assets/logo.png" alt="">
+    <img class="wm" src="assets/wordmark.png" alt="Agentsii">
+    <p>حزمة أوفرلاي للبث المباشر على TikTok — بنر، شاشات البداية والاستراحة والنهاية، تنبيهات، شريط هدف، وإطارات للكاميرا والدردشة. خلفياتها شفافة وتشتغل في OBS وTikTok LIVE Studio.</p>
+  </header>
+
+  <div class="grid" id="cards"></div>
+
+  <h2>طريقة الإضافة</h2>
+  <div class="note glass">
+    <b style="color:#fff">OBS Studio:</b>
+    <ol><li>في خانة Sources اضغط <code>+</code> واختر <b>Browser</b>.</li><li>الصق الرابط في خانة <b>URL</b>.</li><li>اكتب المقاس: <code>1920</code> × <code>1080</code> للعريض، أو <code>1080</code> × <code>1920</code> للطولي.</li><li>اضغط OK، وبعدها كبّر المصدر ليغطي الشاشة كاملة.</li></ol>
+    <b style="color:#fff">TikTok LIVE Studio:</b>
+    <ol><li>في خانة Sources اضغط <code>+</code> واختر <b>Link</b>.</li><li>الصق الرابط واضغط Add source.</li><li>كبّر المصدر ليغطي الشاشة كاملة (المقاس يتحدد من حجم المصدر نفسه).</li></ol>
+  </div>
+
+  <h2>تعديل النصوص من الرابط</h2>
+  <table>
+    <tr><th>الأوفرلاي</th><th>الإعداد</th><th>مثال</th></tr>
+    <tr><td>البنر</td><td><code>lines</code> الجمل اللي تتبدل (افصل بينها بـ <code>|</code>)، <code>every</code> الثواني لكل جملة، <code>pos=top</code>، <code>live=0</code> يخفي LIVE</td><td><code>banner.html?lines=جملة أولى|جملة ثانية&every=6</code></td></tr>
+    <tr><td>الشاشات</td><td><code>type=starting|brb|ending</code>، <code>countdown=5:00</code>، <code>title</code>، <code>sub</code></td><td><code>screen.html?type=starting&countdown=10:00</code></td></tr>
+    <tr><td>التنبيهات</td><td><code>demo=1</code> تجربة تلقائية، <code>tikfinity=1</code> ربط مع TikFinity، <code>pos</code>، <code>align</code>، <code>duration</code></td><td><code>alert.html?tikfinity=1</code></td></tr>
+    <tr><td>شريط الهدف</td><td><code>type=followers|likes|gifts</code>، <code>current</code>، <code>goal</code>، <code>label</code>، <code>tikfinity=1</code></td><td><code>goal.html?type=likes&current=1200&goal=5000</code></td></tr>
+    <tr><td>الإطارات</td><td><code>kind=camera|chat</code>، <code>x</code> <code>y</code> <code>w</code> <code>h</code> (بالمقاس التصميمي)، <code>label</code>، <code>corners=1</code></td><td><code>frame.html?kind=chat&w=420&h=640</code></td></tr>
+    <tr><td>الكل</td><td><code>orient=landscape|vertical</code> (الافتراضي auto حسب حجم المصدر)</td><td><code>banner.html?orient=vertical</code></td></tr>
+  </table>
+
+  <h2>الربط مع TikFinity (اختياري)</h2>
+  <div class="note glass">
+    TikFinity Desktop يرسل أحداث البث (متابعة، هدية، لايك، مشاركة) على جهازك عبر <code>ws://127.0.0.1:21213/</code>. لو فتحت TikFinity وخليته متصل بحسابك، وأضفت <code>?tikfinity=1</code> لرابط التنبيهات أو شريط الهدف، بتشتغل التنبيهات والأهداف تلقائياً من المتابعين.<br>
+    • التنبيهات: <code>alert.html?tikfinity=1</code> — اللايكات مخفية افتراضياً لأنها كثيرة، تفعّلها بـ <code>&likes=1</code>.<br>
+    • الهدف: <code>goal.html?type=followers&goal=100&tikfinity=1</code> (أو <code>type=likes</code> / <code>type=gifts</code>).<br>
+    • للتجربة بدون بث: افتح رابط التنبيهات في المتصفح واضغط <code>1</code> متابعة، <code>2</code> هدية، <code>3</code> لايك، <code>4</code> مشاركة. أو أضف <code>&demo=1</code> عشان تتكرر لحالها.<br>
+    • لو المتصفح منع الاتصال بـ TikFinity من الرابط العام، استخدم النسخة المحلية من ملف الـ zip (افتح ملف html مباشرة) مع نفس الإعدادات.<br>
+    • تقدر تستخدم تنبيهات TikFinity نفسها جنب هذي، كل وحدة في مصدر لحاله ومكان مختلف على الشاشة.
+  </div>
+
+  <footer>© agentsii — @agentsii</footer>
+</div>
+<script>
+const items=[
+  {f:'banner.html',t:'البنر السفلي',d:'الشعار و @agentsii وجمل تتبدل بهدوء.'},
+  {f:'screen.html?type=starting&countdown=5:00',t:'شاشة البداية',d:'نبدأ بعد شوي + عد تنازلي.'},
+  {f:'screen.html?type=brb',t:'شاشة الاستراحة',d:'برجع بعد شوي.'},
+  {f:'screen.html?type=ending',t:'شاشة النهاية',d:'شكراً إنك كنت معنا.'},
+  {f:'alert.html?demo=1',t:'التنبيهات',d:'متابعة / هدية / لايك / مشاركة. تشتغل مع TikFinity.'},
+  {f:'goal.html?current=64&goal=100',t:'شريط الهدف',d:'هدف متابعين أو لايكات أو هدايا.'},
+  {f:'frame.html?kind=camera',t:'إطار الكاميرا',d:'إطار متدرج شفاف من النص.'},
+  {f:'frame.html?kind=chat',t:'إطار الدردشة',d:'صندوق للدردشة بعنوان.'}
+];
+const base=new URL('.',location.href).href;
+const cards=document.getElementById('cards');
+items.forEach(it=>{
+  const c=document.createElement('div');c.className='card glass gborder';
+  const url=base+it.f;
+  c.innerHTML=`<div class="thumb"><iframe src="${it.f}" loading="lazy"></iframe></div>
+   <h3>${it.t}</h3><div class="d">${it.d}</div>
+   <div class="row"><input readonly value="${url}"><button>نسخ</button></div>
+   <div class="links"><a class="btn ghost" target="_blank" href="${it.f}${it.f.includes('?')?'&':'?'}orient=landscape">فتح — عريض</a>
+   <a class="btn ghost" target="_blank" href="${it.f}${it.f.includes('?')?'&':'?'}orient=vertical">فتح — طولي</a></div>`;
+  c.querySelector('button').onclick=e=>{navigator.clipboard.writeText(url);e.target.textContent='تم ✓';setTimeout(()=>e.target.textContent='نسخ',1500);};
+  cards.appendChild(c);
+});
+function fit(){document.querySelectorAll('.thumb').forEach(t=>{const f=t.querySelector('iframe');f.style.transform=`scale(${t.clientWidth/1920})`;});}
+addEventListener('resize',fit);fit();
+</script>
+</body>
+</html>
