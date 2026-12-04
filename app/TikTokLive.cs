@@ -359,7 +359,16 @@ namespace AgentsiiLiveAlerts
             using (var ws = new ClientWebSocket())
             {
                 ws.Options.SetRequestHeader("User-Agent", ua);
-                ws.Options.SetRequestHeader("Cookie", "ttwid=" + ttwid);
+                // .NET Framework's ClientWebSocket uses WinHTTP, which may drop a raw "Cookie" header;
+                // the Cookies container is the supported way, and the raw header is kept as a fallback.
+                try
+                {
+                    var cc = new CookieContainer();
+                    cc.Add(new Cookie("ttwid", ttwid, "/", ".tiktok.com"));
+                    ws.Options.Cookies = cc;
+                }
+                catch { }
+                try { ws.Options.SetRequestHeader("Cookie", "ttwid=" + ttwid); } catch { }
                 try { ws.Options.SetRequestHeader("Origin", "https://www.tiktok.com"); } catch { }
                 ws.Options.SetRequestHeader("Referer", "https://www.tiktok.com/");
                 ws.Options.SetRequestHeader("Accept-Language", "en-US,en;q=0.9");

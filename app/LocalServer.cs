@@ -303,6 +303,7 @@ namespace AgentsiiLiveAlerts
             }
         }
         volatile bool liveEnded = false;
+        volatile string lastError = null;
 
         // ---------------- TikTok connection management ----------------
         void SetState(int myRun, string st, string msg)
@@ -379,6 +380,7 @@ namespace AgentsiiLiveAlerts
                 }
                 lock (sync) { if (myRun == runId) roomId = info.RoomId; }
                 liveEnded = false;
+                lastError = null;
 
                 // websocket sessions with reconnect (same policy as piratetok supervisor)
                 string ttwid = null, ua = null;
@@ -395,7 +397,7 @@ namespace AgentsiiLiveAlerts
                             ttwid = await Task.Run(() => TikTokApi.FetchTtwid(ua, 10000, ct)).ConfigureAwait(false);
                         }
                     }
-                    catch (Exception e) { Log("ttwid: " + e.Message); }
+                    catch (Exception e) { Log("ttwid: " + e.Message); lastError = "ttwid: " + e.Message; }
                     DateTime started = DateTime.UtcNow;
                     if (ttwid != null && !ct.IsCancellationRequested)
                     {
@@ -414,7 +416,7 @@ namespace AgentsiiLiveAlerts
                         catch (DeviceBlockedException) { end = "blocked"; ttwid = null; }
                         catch (Exception e)
                         {
-                            Log("session: " + e.Message);
+                            Log("session: " + e.Message); lastError = e.Message;
                             bool healthy = (DateTime.UtcNow - started).TotalSeconds >= 30;
                             end = healthy ? "healthy" : "failed";
                             if (!healthy) ttwid = null;
@@ -424,8 +426,9 @@ namespace AgentsiiLiveAlerts
                     attempt = end == "healthy" ? 1 : attempt + 1;
                     if (attempt > MaxRetries) break;
                     int delay = end == "blocked" ? 2000 : Math.Min((int)Math.Pow(2, attempt) * 1000, 30000);
-                    if (opened) SetState(myRun, "reconnecting", "Connection lost, reconnecting (attempt " + attempt + ")...");
-                    else SetState(myRun, "reconnecting", "Could not connect. Retrying...");
+                    string why = string.IsNullOrEmpty(lastError) ? "" : " (" + Short(lastError) + ")";
+                    if (opened) SetState(myRun, "reconnecting", "Connection lost, reconnecting (attempt " + attempt + ")" + why + "...");
+                    else SetState(myRun, "reconnecting", "Could not connect" + why + ". Retrying...");
                     await Sleep(delay, ct).ConfigureAwait(false);
                 }
                 if (ct.IsCancellationRequested || myRun != runId) return;
