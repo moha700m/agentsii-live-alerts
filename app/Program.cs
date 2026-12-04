@@ -192,32 +192,33 @@ namespace AgentsiiLiveAlerts
         void AddLink(string name, string path)
         {
             var row = new LinkRow { Name = name, Path = path };
-            var g = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            var g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var label = new TextBlock { Text = name, Foreground = new SolidColorBrush(Color.FromRgb(0xC7, 0xC7, 0xCF)), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(label, 0);
+            var label = new TextBlock { Text = name, Foreground = new SolidColorBrush(Color.FromRgb(0xC7, 0xC7, 0xCF)), FontSize = 13, Margin = new Thickness(2, 0, 0, 4) };
+            Grid.SetRow(label, 0); Grid.SetColumn(label, 0); Grid.SetColumnSpan(label, 5);
             var box = new TextBox
             {
-                IsReadOnly = true, Text = "http://127.0.0.1:21213" + path, FontFamily = new FontFamily("Consolas"), FontSize = 12,
+                IsReadOnly = true, Text = "http://127.0.0.1:21213" + path, FontFamily = new FontFamily("Consolas"), FontSize = 12.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0xE5, 0xEA)), Background = new SolidColorBrush(Color.FromRgb(0x0C, 0x0C, 0x14)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)), Padding = new Thickness(8, 5, 8, 5),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)), Padding = new Thickness(8, 6, 8, 6),
                 VerticalContentAlignment = VerticalAlignment.Center, FlowDirection = FlowDirection.LeftToRight
             };
             row.Box = box;
-            Grid.SetColumn(box, 1);
+            Grid.SetRow(box, 1); Grid.SetColumn(box, 0);
             var small = (Style)Window.FindResource("SmallBtn");
             var copy = new Button { Content = "Copy", Style = small };
             copy.Click += (s, e) => { try { Clipboard.SetText(box.Text); copy.Content = "Copied"; var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) }; t.Tick += (a, b) => { copy.Content = "Copy"; t.Stop(); }; t.Start(); } catch { } };
-            Grid.SetColumn(copy, 3);
+            Grid.SetRow(copy, 1); Grid.SetColumn(copy, 2);
             var open = new Button { Content = "Open", Style = small };
             open.Click += (s, e) => { try { Process.Start(new ProcessStartInfo(box.Text) { UseShellExecute = true }); } catch { } };
-            Grid.SetColumn(open, 5);
+            Grid.SetRow(open, 1); Grid.SetColumn(open, 4);
             g.Children.Add(label); g.Children.Add(box); g.Children.Add(copy); g.Children.Add(open);
             linksPanel.Children.Add(g);
             links.Add(row);
@@ -371,17 +372,27 @@ namespace AgentsiiLiveAlerts
                             SetCount("CntFollow", counts, "follow"); SetCount("CntGift", counts, "gift"); SetCount("CntLike", counts, "like");
                             SetCount("CntShare", counts, "share"); SetCount("CntChat", counts, "chat");
                         }
-                        if (!running) return;
                         string st = d.ContainsKey("state") ? Convert.ToString(d["state"]) : "";
                         string msg = d.ContainsKey("message") ? Convert.ToString(d["message"]) : "";
                         switch (st)
                         {
-                            case "connected": SetStatus("Connected", msg, "#30D158"); break;
+                            case "connected":
+                                SetStatus("Connected", msg, "#30D158");
+                                if (!running)
+                                {
+                                    running = true;
+                                    startBtn.Content = "Stop";
+                                    startBtn.Style = (Style)Window.FindResource("StopBtn");
+                                    userBox.IsEnabled = false;
+                                }
+                                break;
                             case "waiting": SetStatus("Waiting for LIVE", msg, "#F5A524"); break;
                             case "connecting": SetStatus("Connecting...", msg, "#F5A524"); break;
                             case "reconnecting": SetStatus("Reconnecting...", msg, "#FF9F0A"); break;
                             case "idle":
-                                SetStatus("Not connected", msg, "#FF453A");
+                                if (msg == "Ready") SetStatus("Ready", "Enter your TikTok username and press Start.", "#6E6E78");
+                                else if (msg == "Stopped") SetStatus("Stopped", "Press Start to connect again.", "#6E6E78");
+                                else SetStatus("Not connected", msg, "#FF453A");
                                 if (msg.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0)
                                 {
                                     running = false;
