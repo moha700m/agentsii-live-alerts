@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  NODE_VERSION: v22.23.5
+  RELEASE_TAG: v1.1.0
 
 jobs:
   windows:
@@ -17,24 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build payload (Node runtime + engine + overlays)
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force payload\engine | Out-Null
-          curl.exe -sL -o node.zip "https://nodejs.org/dist/$env:NODE_VERSION/node-$env:NODE_VERSION-win-x64.zip"
-          Expand-Archive node.zip -DestinationPath node_dl
-          Copy-Item "node_dl\node-$env:NODE_VERSION-win-x64\node.exe" payload\node.exe
-          Copy-Item "node_dl\node-$env:NODE_VERSION-win-x64\LICENSE" payload\NODE-LICENSE.txt
-          Copy-Item engine\server.mjs, engine\package.json payload\engine\
-          Copy-Item -Recurse engine\overlays payload\engine\overlays
-          Push-Location payload\engine
-          npm install --omit=dev --no-audit --no-fund 2>&1 | Select-Object -Last 3
-          Pop-Location
-          & payload\node.exe --version
-          Compress-Archive -Path payload\* -DestinationPath app\payload.zip -Force
-          Get-Item app\payload.zip | Select-Object Name, Length
-
-      - name: Build exe (plain C# WPF, .NET Framework 4.8 compiler)
+      - name: Build exe (single native C# WPF app, .NET Framework 4.8 compiler, overlays embedded)
         shell: powershell
         run: |
           $csc = Get-ChildItem "$env:WINDIR\Microsoft.NET\Framework64" -Directory -Filter "v4*" -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'csc.exe' } | Where-Object { Test-Path $_ } | Sort-Object | Select-Object -Last 1
@@ -42,33 +25,58 @@ jobs:
           $fw = Split-Path $csc
           if (-not (Test-Path "$fw\WPF\PresentationFramework.dll")) { $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319" }
           New-Item -ItemType Directory -Force dist | Out-Null
+          $res = @()
+          $ov = (Resolve-Path engine\overlays).Path
+          Get-ChildItem $ov -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring($ov.Length + 1).Replace('\', '/')
+            $res += "/resource:$($_.FullName),ov/$rel"
+          }
+          $res
+          $src = Get-ChildItem app\*.cs | ForEach-Object { $_.FullName }
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /debug- /codepage:65001 `
             /win32icon:app\agentsii.ico /win32manifest:app\app.manifest `
-            /resource:app\ui.xaml,ui.xaml /resource:app\payload.zip,payload.zip `
-            /resource:app\logo.png,logo.png /resource:app\wordmark.png,wordmark.png `
+            /resource:app\ui.xaml,ui.xaml /resource:app\logo.png,logo.png /resource:app\wordmark.png,wordmark.png `
+            @res `
             /r:"$fw\WPF\PresentationFramework.dll" /r:"$fw\WPF\PresentationCore.dll" /r:"$fw\WPF\WindowsBase.dll" `
             /r:System.Xaml.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll `
-            /out:dist\agentsii-Live-Alerts.exe app\Program.cs app\AssemblyInfo.cs
+            /out:dist\agentsii-Live-Alerts.exe @src
           if ($LASTEXITCODE -ne 0) { throw "csc failed" }
           Get-Item dist\agentsii-Live-Alerts.exe | Select-Object Name, Length
           (Get-Item dist\agentsii-Live-Alerts.exe).VersionInfo | Format-List FileDescription, ProductName, CompanyName, LegalCopyright, FileVersion
+          $sha = (Get-FileHash dist\agentsii-Live-Alerts.exe -Algorithm SHA256).Hash.ToLower()
+          "$sha  agentsii-Live-Alerts.exe" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+          # Authenticode signature status (unsigned expected)
+          (Get-AuthenticodeSignature dist\agentsii-Live-Alerts.exe).Status
 
-      - name: Static checks (Defender scan)
+      - name: Check the exe has no process-launch imports
+        shell: powershell
+        run: |
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path dist\agentsii-Live-Alerts.exe).Path)
+          $txt = [Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($s in 'CreateProcess','ShellExecute','WinExec','node.exe','payload.zip','cmd.exe','powershell') {
+            "$s : " + $(if ($txt.Contains($s)) { 'FOUND' } else { 'not present' })
+          }
+
+      - name: Defender scan with latest signatures
         shell: powershell
         run: |
           $exe = (Resolve-Path dist\agentsii-Live-Alerts.exe).Path
+          try { Update-MpSignature -ErrorAction Stop; "Update-MpSignature: ok" } catch { "Update-MpSignature: $($_.Exception.Message)" }
           $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Filter MpCmdRun.exe -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
           if (-not $mp) { $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
-          & $mp -SignatureUpdate 2>&1 | Select-Object -Last 1
+          & $mp -SignatureUpdate 2>&1 | Select-Object -Last 2
+          Get-MpComputerStatus | Format-List AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
           & $mp -Scan -ScanType 3 -File $exe -DisableRemediation 2>&1
           "Defender scan exit code: $LASTEXITCODE (0 = no threat found)"
+          Get-MpThreatDetection | Select-Object -Last 5 | Format-List
 
       - name: Launch app, start live connection, check overlays get events
         shell: powershell
         run: |
           $exe = (Resolve-Path dist\agentsii-Live-Alerts.exe).Path
           $p = Start-Process $exe -PassThru
-          $deadline = (Get-Date).AddSeconds(90)
+          $deadline = (Get-Date).AddSeconds(60)
           $port = 0
           while ((Get-Date) -lt $deadline -and $port -eq 0) {
             foreach ($cand in 21213,21214,21215,21216,18080) {
@@ -76,84 +84,110 @@ jobs:
             }
             Start-Sleep 2
           }
-          "engine port: $port"
-          if ($port -eq 0) { throw "engine did not start" }
-          Get-ChildItem "$env:LOCALAPPDATA\agentsii\LiveAlerts" -Recurse -Depth 1 | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 200
-          foreach ($pg in '/','/alert','/goal','/chat','/banner','/screen','/frame','/assets/logo.png','/common.css') {
-            $code = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port$pg").StatusCode
-            "local $pg -> $code"
+          "local server port: $port"
+          if ($port -eq 0) { throw "local server did not start" }
+          "extracted files under LOCALAPPDATA\agentsii:"
+          Get-ChildItem "$env:LOCALAPPDATA\agentsii" -Recurse -ErrorAction SilentlyContinue | Select-Object FullName | Format-Table -AutoSize | Out-String -Width 200
+          $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)"
+          "child processes of the app: $(@($kids).Count)"
+          foreach ($pg in '/','/alert','/goal','/chat','/banner','/screen','/frame','/assets/logo.png','/common.css','/fonts/IBMPlexSansArabic-Regular.woff2') {
+            $resp = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port$pg"
+            "local $pg -> $($resp.StatusCode) $($resp.RawContentLength) bytes $($resp.Headers['Content-Type'])"
           }
+          # websocket listener using .NET ClientWebSocket (no Node)
+          Add-Type -AssemblyName System.Net.Http
+          $global:counts = @{}; $global:samples = @{}
+          $ws = New-Object System.Net.WebSockets.ClientWebSocket
+          $ws.ConnectAsync([Uri]"ws://127.0.0.1:$port/", [Threading.CancellationToken]::None).Wait()
+          "ws connected: $($ws.State)"
+
           # test alert injection
           Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/test" -Body '{"type":"follow"}' -ContentType 'application/json' | Out-Null
+          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/test" -Body '{"type":"gift"}' -ContentType 'application/json' | Out-Null
 
           # find a currently-live public TikTok account
           $live = $null
           foreach ($u in ($env:CANDIDATES -split ',')) {
             try {
-              $j = Invoke-RestMethod -UseBasicParsing "https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId=$u" -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36' -TimeoutSec 15
+              $j = Invoke-RestMethod -UseBasicParsing "https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId=$u" -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36' -TimeoutSec 15
               $st = $j.data.liveRoom.status
               "candidate @$u liveRoom.status=$st"
               if ($st -eq 2 -and -not $live) { $live = $u }
             } catch { "candidate @$u check failed: $($_.Exception.Message)" }
           }
-          if (-not $live) { $live = 'tiktok' }
           "using @$live"
-          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/start" -Body (@{username=$live} | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+          if ($live) {
+            Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/start" -Body (@{username=$live} | ConvertTo-Json) -ContentType 'application/json' | Out-Null
+          }
 
-          # websocket listener (Node) in background
-          $wsScript = @'
-          const WebSocket = require(process.argv[2]);
-          const ws = new WebSocket('ws://127.0.0.1:' + process.argv[3] + '/');
-          const counts = {}; const samples = {};
-          ws.on('message', m => { const j = JSON.parse(m); counts[j.event] = (counts[j.event]||0)+1; if (!samples[j.event]) samples[j.event] = j; });
-          setTimeout(() => { console.log('WS counts:', JSON.stringify(counts)); for (const k in samples) console.log(' sample', k, JSON.stringify(samples[k]).slice(0, 220)); process.exit(0); }, parseInt(process.argv[4]) * 1000);
-          '@
-          Set-Content -Path ws_listen.js -Value $wsScript
-          $wsOut = Start-Process "$PWD\payload\node.exe" -ArgumentList "ws_listen.js `"$PWD\payload\engine\node_modules\ws`" $port 75" -RedirectStandardOutput ws_out.txt -PassThru -NoNewWindow
-
-          Start-Sleep 40
-          "status after 40s:"; Invoke-RestMethod "http://127.0.0.1:$port/api/status" | ConvertTo-Json -Compress
-
-          # screenshot the app window
-          Add-Type -AssemblyName System.Drawing
-          Add-Type @"
+          $buf = New-Object byte[] 65536
+          $end = (Get-Date).AddSeconds(90)
+          $shot = $false
+          while ((Get-Date) -lt $end -and $ws.State -eq 'Open') {
+            $ms = New-Object IO.MemoryStream
+            do {
+              $t = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None)
+              if (-not $t.Wait(5000)) { break }
+              $r = $t.Result
+              $ms.Write($buf, 0, $r.Count)
+            } while (-not $r.EndOfMessage)
+            if ($ms.Length -gt 0) {
+              $txt = [Text.Encoding]::UTF8.GetString($ms.ToArray())
+              try {
+                $j = $txt | ConvertFrom-Json
+                $global:counts[$j.event] = 1 + [int]$global:counts[$j.event]
+                if (-not $global:samples.ContainsKey($j.event)) { $global:samples[$j.event] = $txt.Substring(0, [Math]::Min(240, $txt.Length)) }
+              } catch {}
+            }
+            if (-not $shot -and (Get-Date) -gt $end.AddSeconds(-50)) {
+              $shot = $true
+              "status:"; Invoke-RestMethod "http://127.0.0.1:$port/api/status" | ConvertTo-Json -Compress
+              Add-Type -AssemblyName System.Drawing
+              Add-Type @"
           using System; using System.Runtime.InteropServices;
           public class W { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; } [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
           "@
-          $app = Get-Process | Where-Object { $_.MainWindowTitle -eq 'agentsii Live Alerts' } | Select-Object -First 1
-          if ($app) {
-            [W]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
-            Start-Sleep 1
-            $r = New-Object W+RECT
-            [W]::GetWindowRect($app.MainWindowHandle, [ref]$r) | Out-Null
-            $w = $r.R - $r.L; $h = $r.B - $r.T
-            $bmp = New-Object System.Drawing.Bitmap $w, $h
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.CopyFromScreen($r.L, $r.T, 0, 0, $bmp.Size)
-            New-Item -ItemType Directory -Force shots | Out-Null
-            $bmp.Save("$PWD\shots\app-window.png")
-            "screenshot saved ${w}x${h}"
-          } else { "app window not found" }
-
-          $wsOut.WaitForExit(60000) | Out-Null
-          Get-Content ws_out.txt
+              $app = Get-Process | Where-Object { $_.MainWindowTitle -eq 'agentsii Live Alerts' } | Select-Object -First 1
+              if ($app) {
+                [W]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+                Start-Sleep 1
+                $rc = New-Object W+RECT
+                [W]::GetWindowRect($app.MainWindowHandle, [ref]$rc) | Out-Null
+                $w = $rc.R - $rc.L; $h = $rc.B - $rc.T
+                $bmp = New-Object System.Drawing.Bitmap $w, $h
+                $g = [System.Drawing.Graphics]::FromImage($bmp)
+                $g.CopyFromScreen($rc.L, $rc.T, 0, 0, $bmp.Size)
+                New-Item -ItemType Directory -Force shots | Out-Null
+                $bmp.Save("$PWD\shots\app-window.png")
+                "screenshot saved ${w}x${h}"
+              } else { "app window not found" }
+            }
+          }
+          "WS counts: " + (($global:counts.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', ')
+          foreach ($k in $global:samples.Keys) { " sample $k " + ($global:samples[$k] -replace '(https://p)[^"]*', '$1...') }
           "final status:"; Invoke-RestMethod "http://127.0.0.1:$port/api/status" | ConvertTo-Json -Compress
+          $kids = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)"
+          "child processes of the app: $(@($kids).Count)"
+          "node processes: $(@(Get-Process node -ErrorAction SilentlyContinue).Count)"
         env:
-          CANDIDATES: stef_gamingg,pickemstore,katrinebond007,solkinteh,muonkiepnhansinh0402,tolik_duong,cucainhat2000,vamps.coven,kimchimagic,saempt,kktiktok6688,malakiq_a,dun279
+          CANDIDATES: pickemstore,stef_gamingg,solkinteh,tolik_duong,cucainhat2000,vamps.coven,saempt,kktiktok6688,muonkiepnhansinh0402,kimchimagic
 
-      - name: Check engine is closed with the app
+      - name: Defender detection check after running
         shell: powershell
         run: |
           Get-Process | Where-Object { $_.ProcessName -match 'agentsii-Live' } | Stop-Process -Force
           Start-Sleep 3
-          $n = Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*LiveAlerts*" }
-          "engine processes still running: $(@($n).Count)"
+          $d = Get-MpThreatDetection
+          "Defender detections recorded: $(@($d).Count)"
+          $d | Format-List ThreatID, ProcessName, InitialDetectionTime, ActionSuccess
+          Test-Path dist\agentsii-Live-Alerts.exe
 
       - uses: actions/upload-artifact@v4
         with:
           name: agentsii-Live-Alerts
           path: |
             dist/agentsii-Live-Alerts.exe
+            dist/SHA256SUMS.txt
             shots/*.png
 
       - name: Publish release
@@ -162,6 +196,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v1.0.0 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create v1.0.0 -R "$GITHUB_REPOSITORY" --title "agentsii Live Alerts v1.0.0" --notes "One-click TikTok LIVE alerts. Double-click the exe, type your TikTok username, press Start, then add the local overlay links to OBS / TikTok LIVE Studio."
-          gh release upload v1.0.0 -R "$GITHUB_REPOSITORY" dist/agentsii-Live-Alerts.exe --clobber
-          if [ -f shots/app-window.png ]; then gh release upload v1.0.0 -R "$GITHUB_REPOSITORY" shots/app-window.png --clobber; fi
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --title "agentsii Live Alerts v1.1.0" --notes "Single native Windows app: no bundled Node runtime, no extraction, no child processes. Enter your TikTok username and press Start, then add the local overlay links to OBS / TikTok LIVE Studio."
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" dist/agentsii-Live-Alerts.exe dist/SHA256SUMS.txt --clobber
+          if [ -f shots/app-window.png ]; then gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" shots/app-window.png --clobber; fi
+          gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --latest

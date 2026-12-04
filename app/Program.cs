@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -19,7 +17,7 @@ namespace AgentsiiLiveAlerts
 {
     static class Program
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         [STAThread]
         public static int Main(string[] args)
@@ -38,49 +36,6 @@ namespace AgentsiiLiveAlerts
                 MessageBox.Show("agentsii Live Alerts could not start:\n" + e.Message, "agentsii Live Alerts", MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
-        }
-    }
-
-    static class Payload
-    {
-        public static string Root
-        {
-            get
-            {
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agentsii", "LiveAlerts", "v" + Program.Version);
-            }
-        }
-
-        // Extracts the embedded engine (Node runtime + connector + overlays) once per version.
-        public static string Ensure()
-        {
-            string root = Root;
-            string marker = Path.Combine(root, ".ready");
-            if (File.Exists(marker) && File.Exists(Path.Combine(root, "node.exe")) && File.Exists(Path.Combine(root, "engine", "server.mjs")))
-                return root;
-
-            string tmp = root + ".tmp" + Process.GetCurrentProcess().Id;
-            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-            Directory.CreateDirectory(tmp);
-            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-            using (var zip = new ZipArchive(s, ZipArchiveMode.Read))
-            {
-                foreach (var entry in zip.Entries)
-                {
-                    string dest = Path.GetFullPath(Path.Combine(tmp, entry.FullName));
-                    if (!dest.StartsWith(Path.GetFullPath(tmp), StringComparison.OrdinalIgnoreCase)) continue;
-                    if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(dest); continue; }
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    using (Stream src = entry.Open())
-                    using (FileStream dst = new FileStream(dest, FileMode.Create, FileAccess.Write))
-                        src.CopyTo(dst);
-                }
-            }
-            File.WriteAllText(Path.Combine(tmp, ".ready"), Program.Version);
-            if (Directory.Exists(root)) { try { Directory.Delete(root, true); } catch { } }
-            if (!Directory.Exists(root)) Directory.Move(tmp, root);
-            else { try { Directory.Delete(tmp, true); } catch { } }
-            return root;
         }
     }
 
@@ -122,14 +77,13 @@ namespace AgentsiiLiveAlerts
     public class Gui
     {
         public Window Window;
-        Process engine;
         int port = 0;
         bool running = false;     // user pressed Start
         bool engineReady = false;
+        readonly LocalServer server = new LocalServer();
         readonly DispatcherTimer timer = new DispatcherTimer();
         readonly List<LinkRow> links = new List<LinkRow>();
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
-        string engineDir;
 
         TextBox userBox; Button startBtn; TextBlock statusTitle, statusMsg; System.Windows.Shapes.Ellipse statusDot;
         StackPanel linksPanel;
@@ -242,8 +196,9 @@ namespace AgentsiiLiveAlerts
             var copy = new Button { Content = "Copy", Style = small };
             copy.Click += (s, e) => { try { Clipboard.SetText(box.Text); copy.Content = "Copied"; var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) }; t.Tick += (a, b) => { copy.Content = "Copy"; t.Stop(); }; t.Start(); } catch { } };
             Grid.SetColumn(copy, 3);
-            var open = new Button { Content = "Open", Style = small };
-            open.Click += (s, e) => { try { Process.Start(new ProcessStartInfo(box.Text) { UseShellExecute = true }); } catch { } };
+            // "Select" highlights the URL (no external process is launched by this app).
+            var open = new Button { Content = "Select", Style = small };
+            open.Click += (s, e) => { try { box.Focus(); box.SelectAll(); } catch { } };
             Grid.SetColumn(open, 5);
             g.Children.Add(label); g.Children.Add(box); g.Children.Add(copy); g.Children.Add(open);
             linksPanel.Children.Add(g);
@@ -264,45 +219,9 @@ namespace AgentsiiLiveAlerts
             {
                 try
                 {
-                    engineDir = Payload.Ensure();
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = Path.Combine(engineDir, "node.exe"),
-                        Arguments = "\"" + Path.Combine(engineDir, "engine", "server.mjs") + "\"",
-                        WorkingDirectory = engineDir,
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                    };
-                    engine = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                    engine.OutputDataReceived += (s, e) =>
-                    {
-                        if (e.Data == null) return;
-                        int i = e.Data.IndexOf("AGENTSII_READY port=", StringComparison.Ordinal);
-                        if (i >= 0)
-                        {
-                            int p;
-                            if (int.TryParse(e.Data.Substring(i + "AGENTSII_READY port=".Length).Trim(), out p))
-                            {
-                                Window.Dispatcher.BeginInvoke(new Action(() => OnEngineReady(p)));
-                            }
-                        }
-                    };
-                    engine.ErrorDataReceived += (s, e) => { };
-                    engine.Exited += (s, e) =>
-                    {
-                        Window.Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            engineReady = false;
-                            SetStatus("Server stopped", "The local alert server stopped. Close and reopen the app.", "#FF453A");
-                        }));
-                    };
-                    engine.Start();
-                    // Tie engine lifetime to this app (kill engine if the app is closed or crashes)
-                    Job.Attach(engine);
-                    engine.BeginOutputReadLine();
-                    engine.BeginErrorReadLine();
+                    server.Start();
+                    int p = server.Port;
+                    Window.Dispatcher.BeginInvoke(new Action(() => OnEngineReady(p)));
                 }
                 catch (Exception e)
                 {
@@ -315,32 +234,43 @@ namespace AgentsiiLiveAlerts
         {
             port = p;
             engineReady = true;
-            foreach (var l in links) l.Box.Text = "http://127.0.0.1:" + port + l.Path;
+            foreach (var l in links) l.Box.Text = LinkUrl(l.Path);
             SetStatus("Ready", "Enter your TikTok username and press Start.", "#6E6E78");
         }
 
         void StopEngine()
         {
-            try { if (engine != null && !engine.HasExited) { engine.Kill(); } } catch { }
+            try { server.Stop(); } catch { }
         }
 
         string Api(string path, string body)
         {
-            var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + path);
-            req.Timeout = 4000;
-            req.Proxy = null;
-            if (body != null)
+            // In-process call to the local server (no HTTP round-trip, no child process).
+            if (path == "/api/status") return server.StatusJson();
+            if (path == "/api/start")
             {
-                req.Method = "POST";
-                req.ContentType = "application/json";
-                byte[] b = Encoding.UTF8.GetBytes(body);
-                req.ContentLength = b.Length;
-                using (var s = req.GetRequestStream()) s.Write(b, 0, b.Length);
+                var b = json.Deserialize<Dictionary<string, object>>(body ?? "{}");
+                object u; string user = b != null && b.TryGetValue("username", out u) && u != null ? Convert.ToString(u) : "";
+                server.StartLive(user);
+                return "{\"ok\":true}";
             }
-            using (var resp = (HttpWebResponse)req.GetResponse())
-            using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                return r.ReadToEnd();
+            if (path == "/api/stop") { server.StopLive(false); return "{\"ok\":true}"; }
+            if (path == "/api/test")
+            {
+                var b = json.Deserialize<Dictionary<string, object>>(body ?? "{}");
+                object t; server.InjectTest(b != null && b.TryGetValue("type", out t) && t != null ? Convert.ToString(t) : "follow", "");
+                return "{\"ok\":true}";
+            }
+            return "{}";
         }
+
+        string LinkUrl(string path)
+        {
+            string u = "http://127.0.0.1:" + port + path;
+            if (port != 21213) u += (path.Contains("?") ? "&" : "?") + "port=" + port;
+            return u;
+        }
+
 
         void Toggle()
         {
@@ -442,51 +372,4 @@ namespace AgentsiiLiveAlerts
         }
     }
 
-    // Windows Job Object: child engine is terminated when this app exits.
-    static class Job
-    {
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string name);
-        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-        static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, IntPtr lpInfo, uint cbInfo);
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-        static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct JOBOBJECT_BASIC_LIMIT_INFORMATION
-        {
-            public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags;
-            public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit;
-            public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass;
-        }
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct IO_COUNTERS { public ulong a, b, c, d, e, f; }
-        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        {
-            public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation; public IO_COUNTERS IoInfo;
-            public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed;
-        }
-
-        static IntPtr handle = IntPtr.Zero;
-        public static void Attach(Process p)
-        {
-            try
-            {
-                if (handle == IntPtr.Zero)
-                {
-                    handle = CreateJobObject(IntPtr.Zero, null);
-                    var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-                    info.BasicLimitInformation.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                    int len = System.Runtime.InteropServices.Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
-                    IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(len);
-                    System.Runtime.InteropServices.Marshal.StructureToPtr(info, ptr, false);
-                    SetInformationJobObject(handle, 9, ptr, (uint)len);
-                    System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr);
-                }
-                AssignProcessToJobObject(handle, p.Handle);
-            }
-            catch { }
-        }
-    }
 }
