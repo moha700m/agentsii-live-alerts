@@ -180,10 +180,11 @@ jobs:
           $port = 0
           foreach ($cand in 21213,21214,21215,21216,18080) { try { $r = Invoke-RestMethod "http://127.0.0.1:$cand/api/status" -TimeoutSec 2; $port = $cand; break } catch {} }
           "port: $port"
-          # PNA / CORS: preflight and websocket upgrade from the public https origin
+          # PNA / CORS: preflight from the public https origin
           $h = @{ 'Origin' = 'https://agentsii-live.saad-cloud-2026.workers.dev'; 'Access-Control-Request-Method' = 'GET'; 'Access-Control-Request-Private-Network' = 'true' }
           $pre = Invoke-WebRequest -UseBasicParsing -Method Options "http://127.0.0.1:$port/" -Headers $h
-          "OPTIONS preflight -> $($pre.StatusCode) ACAO=$($pre.Headers['Access-Control-Allow-Origin']) ACPN=$($pre.Headers['Access-Control-Allow-Private-Network'])"
+          "OPTIONS preflight -> " + $pre.StatusCode + " ACAO=" + $pre.Headers['Access-Control-Allow-Origin'] + " ACPN=" + $pre.Headers['Access-Control-Allow-Private-Network']
+          # raw websocket upgrade with Origin = public site
           $tcp = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
           $ns = $tcp.GetStream()
           $req = "GET / HTTP/1.1`r`nHost: 127.0.0.1:$port`r`nUpgrade: websocket`r`nConnection: Upgrade`r`nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==`r`nSec-WebSocket-Version: 13`r`nOrigin: https://agentsii-live.saad-cloud-2026.workers.dev`r`n`r`n"
@@ -191,20 +192,21 @@ jobs:
           Start-Sleep 1
           $buf = New-Object byte[] 4096; $n = $ns.Read($buf, 0, $buf.Length)
           $respText = [Text.Encoding]::UTF8.GetString($buf, 0, $n)
-          "WS upgrade response headers:"; ($respText -split "`r`n" | Where-Object { $_ -match '^(HTTP/|Access-Control|Upgrade)' })
+          "WS upgrade response headers:"
+          ($respText -split "`r`n" | Where-Object { $_ -match '^(HTTP/|Access-Control|Upgrade)' })
           $tcp.Close()
-          # note overlay
-          $nr = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/note"; "local /note -> $($nr.StatusCode) $($nr.RawContentLength) bytes"
+          $nr = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/note"; "local /note -> " + $nr.StatusCode + " " + $nr.RawContentLength + " bytes"
+          # websocket listener that prints note messages (as JSON, ASCII-escaped)
           $noteJob = Start-Job -ArgumentList $port -ScriptBlock {
             param($port)
             $ws = New-Object System.Net.WebSockets.ClientWebSocket
             $ws.ConnectAsync([Uri]"ws://127.0.0.1:$port/", [Threading.CancellationToken]::None).Wait()
             $buf = New-Object byte[] 65536
-            $end = (Get-Date).AddSeconds(12)
+            $end = (Get-Date).AddSeconds(14)
             while ($ws.State -eq 'Open' -and (Get-Date) -lt $end) {
               $ms = New-Object IO.MemoryStream
               $t = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None)
-              if (-not $t.Wait(15000)) { break }
+              if (-not $t.Wait(16000)) { break }
               $r = $t.Result
               $ms.Write($buf, 0, $r.Count)
               $s = [Text.Encoding]::UTF8.GetString($ms.ToArray())
@@ -212,28 +214,31 @@ jobs:
             }
           }
           Start-Sleep 2
-          $body = [Text.Encoding]::UTF8.GetBytes('{"title":"الآن","text":"وش أسوي الحين","visible":true}')
-          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8' | ConvertTo-Json -Compress
-          Start-Sleep 2
-          $body = [Text.Encoding]::UTF8.GetBytes('{"text":"وش تبون الحين؟ اكتبوا بالتعليقات","visible":true}')
-          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8' | ConvertTo-Json -Compress
-          Start-Sleep 2
-          $body = [Text.Encoding]::UTF8.GetBytes('{"visible":false}')
-          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8' | ConvertTo-Json -Compress
+          Add-Type -AssemblyName System.Web.Extensions
+          $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+          $t1 = -join ([char]0x0648, [char]0x0634, ' ', [char]0x0623, [char]0x0633, [char]0x0648, [char]0x064A, ' ', [char]0x0627, [char]0x0644, [char]0x062D, [char]0x064A, [char]0x0646)
+          $t2 = -join ([char]0x0648, [char]0x0634, ' ', [char]0x062A, [char]0x0628, [char]0x0648, [char]0x0646, ' ', [char]0x0627, [char]0x0644, [char]0x062D, [char]0x064A, [char]0x0646, [char]0x061F)
+          $title = -join ([char]0x0627, [char]0x0644, [char]0x0622, [char]0x0646)
+          foreach ($payload in @(@{ title = $title; text = $t1; visible = $true }, @{ title = $title; text = $t2; visible = $true }, @{ visible = $false })) {
+            $json = $ser.Serialize($payload)
+            $body = [Text.Encoding]::UTF8.GetBytes($json)
+            $resp = Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8'
+            "POST /api/note -> " + $ser.Serialize($resp)
+            Start-Sleep 2
+          }
           Wait-Job $noteJob -Timeout 15 | Out-Null
           Receive-Job $noteJob | Where-Object { $_ -like 'NOTE-MSG*' }
           Stop-Job $noteJob -ErrorAction SilentlyContinue
-          # quiet-stream stability: keep the live connection running past 2 minutes total
-          $t0 = Get-Date
-          for ($i = 1; $i -le 5; $i++) {
+          # stability: keep the live connection running past 2 minutes total
+          for ($i = 1; $i -le 4; $i++) {
             Start-Sleep 20
             $st = Invoke-RestMethod "http://127.0.0.1:$port/api/status"
-            "t+{0}s state={1} msg={2} counts={3}" -f [int]((Get-Date) - $t0).TotalSeconds, $st.state, $st.message, ($st.counts | ConvertTo-Json -Compress)
+            $el = [int]((Get-Date) - [datetime]::Parse($st.since.ToString(), [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)).TotalSeconds
+            "seconds since start: " + $el + " state=" + $st.state + " msg=" + $st.message + " counts=" + ($st.counts | ConvertTo-Json -Compress)
           }
           $log = Join-Path $env:APPDATA 'agentsii\LiveAlerts\log.txt'
-          "log file exists: $(Test-Path $log)"
+          "log file exists: " + (Test-Path $log)
           if (Test-Path $log) { "---- log.txt (last 40 lines) ----"; Get-Content $log -Encoding UTF8 | Select-Object -Last 40; "---- end log ----" }
-          "settings: "; Get-Content (Join-Path $env:APPDATA 'agentsii\LiveAlerts\settings.json') -Encoding UTF8 -ErrorAction SilentlyContinue
 
       - name: Defender detection check after running
         shell: powershell
