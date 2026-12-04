@@ -71,7 +71,9 @@ namespace AgentsiiLiveAlerts
                     if (!dest.StartsWith(Path.GetFullPath(tmp), StringComparison.OrdinalIgnoreCase)) continue;
                     if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(dest); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    entry.ExtractToFile(dest, true);
+                    using (Stream src = entry.Open())
+                    using (FileStream dst = new FileStream(dest, FileMode.Create, FileAccess.Write))
+                        src.CopyTo(dst);
                 }
             }
             File.WriteAllText(Path.Combine(tmp, ".ready"), Program.Version);

@@ -56,6 +56,20 @@
 
   <div class="grid" id="cards"></div>
 
+  <h2>تطبيق agentsii Live Alerts (تنبيهات حقيقية بضغطة زر)</h2>
+  <div class="note glass">
+    برنامج ويندوز تشغّله وقت البث: تكتب اسم حسابك في تيك توك وتضغط <b>Start</b>، وهو يتصل ببثك ويشغّل التنبيهات والهدف والدردشة على الشاشة من المتابعين الحقيقيين. ما يحتاج كلمة سر ولا تسجيل دخول، ولا يحتاج TikFinity.<br><br>
+    <a class="btn" style="text-decoration:none;display:inline-block" href="https://github.com/moha700m/agentsii-live-alerts/releases/latest/download/agentsii-Live-Alerts.exe">تحميل agentsii Live Alerts (ويندوز)</a>
+    <ol style="margin-top:12px">
+      <li>حمّل الملف وافتحه بالضغط مرتين. لو طلعت الشاشة الزرقاء حق ويندوز اضغط <b>More info</b> ثم <b>Run anyway</b>.</li>
+      <li>اكتب اسم حسابك في تيك توك (مثلاً <code>agentsii</code>) واضغط <b>Start</b>. لو ما كنت لايف بيكتب <b>Waiting for LIVE</b> ويتصل لحاله أول ما تبدأ.</li>
+      <li>من قائمة <b>Overlay links (local)</b> داخل البرنامج اضغط <b>Copy</b> جنب الرابط اللي تبيه.</li>
+      <li>في TikTok LIVE Studio: <code>+</code> في Sources ثم <b>Link</b>، الصق الرابط، وكبّره ليغطي الشاشة. في OBS: <code>+</code> ثم <b>Browser</b>، الصق الرابط، والمقاس 1920×1080 أو 1080×1920.</li>
+      <li>خل البرنامج مفتوح طول البث.</li>
+    </ol>
+    الروابط المحلية تكون بهذا الشكل: <code>http://127.0.0.1:21213/alert?tikfinity=1</code> — وفيه أزرار <b>Test</b> داخل البرنامج تجرب فيها التنبيهات.
+  </div>
+
   <h2>طريقة الإضافة</h2>
   <div class="note glass">
     <b style="color:#fff">OBS Studio:</b>
@@ -96,7 +110,8 @@ const items=[
   {f:'alert.html?demo=1',t:'التنبيهات',d:'متابعة / هدية / لايك / مشاركة. تشتغل مع TikFinity.'},
   {f:'goal.html?current=64&goal=100',t:'شريط الهدف',d:'هدف متابعين أو لايكات أو هدايا.'},
   {f:'frame.html?kind=camera',t:'إطار الكاميرا',d:'إطار متدرج شفاف من النص.'},
-  {f:'frame.html?kind=chat',t:'إطار الدردشة',d:'صندوق للدردشة بعنوان.'}
+  {f:'frame.html?kind=chat',t:'إطار الدردشة',d:'صندوق للدردشة بعنوان.'},
+  {f:'chat.html?demo=1',t:'دردشة البث على الشاشة',d:'تعرض تعليقات المتابعين داخل البث (مع تطبيق Live Alerts).'}
 ];
 const base=new URL('.',location.href).href;
 const cards=document.getElementById('cards');
