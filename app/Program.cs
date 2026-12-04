@@ -17,12 +17,13 @@ namespace AgentsiiLiveAlerts
 {
     static class Program
     {
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
 
         [STAThread]
         public static int Main(string[] args)
         {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            TlsHelper.EnableTlsForHttp();
+            TlsHelper.Log = AppLog.Write;
             try
             {
                 var app = new Application();

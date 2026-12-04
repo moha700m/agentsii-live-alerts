@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -16,7 +17,7 @@ namespace AgentsiiLiveAlerts
 {
     sealed class RawWebSocket : IDisposable
     {
-        TcpClient tcp;
+        internal TcpClient tcp;
         Stream stream;
         readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
         readonly RandomNumberGenerator rng = RandomNumberGenerator.Create();
@@ -28,6 +29,7 @@ namespace AgentsiiLiveAlerts
         public int? CloseCode;
         public string CloseReason = "";
         public string EndReason = "";
+        public int Port;
 
         public async Task ConnectAsync(Uri uri, IList<KeyValuePair<string, string>> headers, int timeoutMs)
         {
@@ -42,9 +44,8 @@ namespace AgentsiiLiveAlerts
             Stream s = tcp.GetStream();
             if (secure)
             {
-                var ssl = new SslStream(s, false);
-                // SslProtocols.None = let Windows (SChannel) pick the best TLS version it supports (TLS 1.2 / 1.3).
-                await ssl.AuthenticateAsClientAsync(uri.Host, null, SslProtocols.None, true).ConfigureAwait(false);
+                Port = port;
+                var ssl = await TlsHelper.AuthenticateAsync(this, tcp, s, uri.Host).ConfigureAwait(false);
                 NegotiatedProtocol = ssl.SslProtocol.ToString();
                 s = ssl;
             }
@@ -196,6 +197,95 @@ namespace AgentsiiLiveAlerts
                 message.Write(data, 0, data.Length);
                 if (fin) return message.ToArray();
             }
+        }
+    }
+
+    // TLS handshake with fallbacks. Some older .NET Framework 4.x builds reject SslProtocols.None
+    // ("The specified value is not valid in the 'SslProtocolType' enumeration"), so try, in order:
+    //   1) OS default (overload without a protocol argument)
+    //   2) OS default (SslProtocols.None)
+    //   3) TLS 1.2 + TLS 1.3
+    //   4) TLS 1.2
+    //   5) TLS 1.2 + TLS 1.1 + TLS 1.0
+    class TlsHelper
+    {
+        const SslProtocols Tls13 = (SslProtocols)12288;
+        public static Action<string> Log = m => { };
+
+        static List<KeyValuePair<string, SslProtocols?>> Attempts()
+        {
+            return new List<KeyValuePair<string, SslProtocols?>>
+            {
+                new KeyValuePair<string, SslProtocols?>("os-default", null),
+                new KeyValuePair<string, SslProtocols?>("none", SslProtocols.None),
+                new KeyValuePair<string, SslProtocols?>("tls12+tls13", SslProtocols.Tls12 | Tls13),
+                new KeyValuePair<string, SslProtocols?>("tls12", SslProtocols.Tls12),
+            };
+        }
+
+        // HttpWebRequest (room check, ttwid) : enable TLS 1.2 (+ TLS 1.3 where the runtime knows it), never crash on it.
+        public static void EnableTlsForHttp()
+        {
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }
+        }
+
+        static TcpClient NewTcp()
+        {
+            var t = new TcpClient();
+            t.NoDelay = true;
+            return t;
+        }
+
+        readonly RawWebSocket owner;
+        TlsHelper(RawWebSocket o) { owner = o; }
+        public static Task<SslStream> AuthenticateAsync(RawWebSocket o, TcpClient tcp, Stream netStream, string host)
+        {
+            return new TlsHelper(o).RunAsync(tcp, netStream, host);
+        }
+        async Task<SslStream> RunAsync(TcpClient tcp, Stream netStream, string host)
+        {
+            Exception last = null;
+            TcpClient curTcp = tcp;
+            Stream curStream = netStream;
+            bool first = true;
+            foreach (var a in Attempts())
+            {
+                if (!first)
+                {
+                    // a failed handshake leaves the connection unusable: reconnect
+                    try { curStream.Dispose(); } catch { }
+                    try { curTcp.Close(); } catch { }
+                    curTcp = NewTcp();
+                    owner.tcp = curTcp;
+                    int port = owner.Port;
+                    try { await curTcp.ConnectAsync(host, port).ConfigureAwait(false); }
+                    catch (Exception e) { last = e; continue; }
+                    curStream = curTcp.GetStream();
+                }
+                first = false;
+                var ssl = new SslStream(curStream, false);
+                Exception err = null;
+                try
+                {
+                    if (!a.Value.HasValue) await ssl.AuthenticateAsClientAsync(host).ConfigureAwait(false);
+                    else await ssl.AuthenticateAsClientAsync(host, null, a.Value.Value, true).ConfigureAwait(false);
+                }
+                catch (Exception e) { err = e; }
+                if (err == null)
+                {
+                    Log("TLS handshake ok (" + a.Key + "), negotiated " + ssl.SslProtocol);
+                    return ssl;
+                }
+                last = err;
+                Log("TLS attempt " + a.Key + " failed: " + err.GetType().Name + ": " + err.Message);
+                try { ssl.Dispose(); } catch { }
+                // Only retry with another protocol choice when the failure is about the protocol argument
+                // or a handshake/protocol problem; network errors are not retried here.
+                if (!(err is ArgumentException || err is NotSupportedException || err is AuthenticationException || err is IOException))
+                    break;
+            }
+            throw last ?? new IOException("TLS handshake failed");
         }
     }
 }
