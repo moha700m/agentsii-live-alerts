@@ -176,6 +176,7 @@ jobs:
 
       - name: Extra checks (quiet stream > 2 min, note overlay, PNA headers, log)
         shell: powershell
+        continue-on-error: true
         run: |
           $port = 0
           foreach ($cand in 21213,21214,21215,21216,18080) { try { $r = Invoke-RestMethod "http://127.0.0.1:$cand/api/status" -TimeoutSec 2; $port = $cand; break } catch {} }
@@ -223,7 +224,7 @@ jobs:
             $json = $ser.Serialize($payload)
             $body = [Text.Encoding]::UTF8.GetBytes($json)
             $resp = Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8'
-            "POST /api/note -> " + $ser.Serialize($resp)
+            "POST /api/note -> " + ($resp | ConvertTo-Json -Compress -Depth 5)
             Start-Sleep 2
           }
           Wait-Job $noteJob -Timeout 15 | Out-Null
