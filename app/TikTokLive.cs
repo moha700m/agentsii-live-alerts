@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
-using System.Net.WebSockets;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -356,58 +355,43 @@ namespace AgentsiiLiveAlerts
 
         public async Task RunAsync(string roomId, string ttwid, string ua, CancellationToken ct)
         {
-            using (var ws = new ClientWebSocket())
+            using (var ws = new RawWebSocket())
+            using (ct.Register(() => ws.Abort()))
             {
-                ws.Options.SetRequestHeader("User-Agent", ua);
-                // .NET Framework's ClientWebSocket uses WinHTTP, which may drop a raw "Cookie" header;
-                // the Cookies container is the supported way, and the raw header is kept as a fallback.
-                try
+                var headers = new List<KeyValuePair<string, string>>
                 {
-                    var cc = new CookieContainer();
-                    cc.Add(new Cookie("ttwid", ttwid, "/", ".tiktok.com"));
-                    ws.Options.Cookies = cc;
-                }
-                catch { }
-                try { ws.Options.SetRequestHeader("Cookie", "ttwid=" + ttwid); } catch { }
-                try { ws.Options.SetRequestHeader("Origin", "https://www.tiktok.com"); } catch { }
-                ws.Options.SetRequestHeader("Referer", "https://www.tiktok.com/");
-                ws.Options.SetRequestHeader("Accept-Language", "en-US,en;q=0.9");
-                ws.Options.SetRequestHeader("Cache-Control", "no-cache");
-                ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-                try
-                {
-                    await ws.ConnectAsync(new Uri(TikTokApi.BuildWssUrl(roomId)), ct).ConfigureAwait(false);
-                }
-                catch (WebSocketException wse)
-                {
-                    // .NET does not expose the handshake-msg header; treat a rejected handshake as retryable.
-                    throw new HandshakeException("WSS handshake rejected: " + wse.Message);
-                }
-
-                var sendLock = new SemaphoreSlim(1, 1);
-                Func<byte[], Task> send = async (b) =>
-                {
-                    await sendLock.WaitAsync().ConfigureAwait(false);
-                    try
-                    {
-                        if (ws.State == WebSocketState.Open)
-                            await ws.SendAsync(new ArraySegment<byte>(b), WebSocketMessageType.Binary, true, ct).ConfigureAwait(false);
-                    }
-                    finally { sendLock.Release(); }
+                    new KeyValuePair<string, string>("User-Agent", ua),
+                    new KeyValuePair<string, string>("Cookie", "ttwid=" + ttwid),
+                    new KeyValuePair<string, string>("Origin", "https://www.tiktok.com"),
+                    new KeyValuePair<string, string>("Referer", "https://www.tiktok.com/"),
+                    new KeyValuePair<string, string>("Accept-Language", "en-US,en;q=0.9"),
+                    new KeyValuePair<string, string>("Cache-Control", "no-cache"),
+                    new KeyValuePair<string, string>("Pragma", "no-cache"),
                 };
+                await ws.ConnectAsync(new Uri(TikTokApi.BuildWssUrl(roomId)), headers, 15000).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
 
+                Func<byte[], Task> send = b => ws.SendBinaryAsync(b);
                 await send(TikTokApi.Heartbeat(roomId)).ConfigureAwait(false);
                 await send(TikTokApi.EnterRoom(roomId)).ConfigureAwait(false);
                 if (OnOpen != null) OnOpen();
 
-                var hbCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                // heartbeat every 10s; close the socket if nothing arrives for 60s (stale)
+                long lastData = DateTime.UtcNow.Ticks;
+                var stop = new CancellationTokenSource();
                 var hbTask = Task.Run(async () =>
                 {
                     try
                     {
-                        while (!hbCts.IsCancellationRequested)
+                        while (!stop.IsCancellationRequested)
                         {
-                            await Task.Delay(HeartbeatMs, hbCts.Token).ConfigureAwait(false);
+                            await Task.Delay(HeartbeatMs, stop.Token).ConfigureAwait(false);
+                            if ((DateTime.UtcNow - new DateTime(Interlocked.Read(ref lastData))).TotalMilliseconds > StaleMs)
+                            {
+                                if (Log != null) Log("no data for 60s, reconnecting");
+                                ws.Abort();
+                                return;
+                            }
                             await send(TikTokApi.Heartbeat(roomId)).ConfigureAwait(false);
                         }
                     }
@@ -416,33 +400,23 @@ namespace AgentsiiLiveAlerts
 
                 try
                 {
-                    var buf = new byte[64 * 1024];
-                    var msg = new MemoryStream();
-                    while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                    while (!ct.IsCancellationRequested && ws.IsOpen)
                     {
-                        msg.SetLength(0);
-                        WebSocketReceiveResult r;
-                        using (var stale = CancellationTokenSource.CreateLinkedTokenSource(ct))
-                        {
-                            stale.CancelAfter(StaleMs);
-                            do
-                            {
-                                r = await ws.ReceiveAsync(new ArraySegment<byte>(buf), stale.Token).ConfigureAwait(false);
-                                msg.Write(buf, 0, r.Count);
-                            } while (!r.EndOfMessage);
-                        }
-                        if (r.MessageType == WebSocketMessageType.Close) break;
-                        await ProcessFrame(msg.ToArray(), roomId, send).ConfigureAwait(false);
+                        byte[] msg = await ws.ReceiveMessageAsync().ConfigureAwait(false);
+                        if (msg == null) break;
+                        Interlocked.Exchange(ref lastData, DateTime.UtcNow.Ticks);
+                        try { await ProcessFrame(msg, roomId, send).ConfigureAwait(false); }
+                        catch (Exception e) { if (Log != null) Log("frame: " + e.Message); }
                     }
                 }
-                catch (OperationCanceledException)
+                catch (Exception e)
                 {
-                    if (!ct.IsCancellationRequested && Log != null) Log("no data for 60s, reconnecting");
+                    if (!ct.IsCancellationRequested && Log != null) Log("socket closed: " + e.Message);
                 }
                 finally
                 {
-                    hbCts.Cancel();
-                    try { ws.Abort(); } catch { }
+                    stop.Cancel();
+                    ws.Abort();
                 }
             }
         }
