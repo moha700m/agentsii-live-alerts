@@ -122,6 +122,26 @@ namespace AgentsiiLiveAlerts
             return long.TryParse(GetStr(d, k), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out r) ? r : 0;
         }
 
+        // GET https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id=<id>
+        // Returns TikTok's status_code: 0 = room data available, 4003110 = age-restricted,
+        // 4003255 = room data withheld (seen for a private LIVE). -1 = request failed.
+        public static int RoomInfoStatus(string roomId, int timeoutMs)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create("https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id=" + Uri.EscapeDataString(roomId));
+                req.UserAgent = RandomUa();
+                req.Referer = "https://www.tiktok.com/";
+                req.Timeout = timeoutMs;
+                string body;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) body = r.ReadToEnd();
+                var d = new JavaScriptSerializer { MaxJsonLength = 50 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(body);
+                return (int)GetLong(d, "status_code");
+            }
+            catch { return -1; }
+        }
+
         // Anonymous ttwid cookie from tiktok.com (only set on some anonymous GETs -> retry).
         public static string FetchTtwid(string ua, int timeoutMs, CancellationToken ct)
         {
@@ -346,15 +366,28 @@ namespace AgentsiiLiveAlerts
     }
 
     // One websocket session to TikTok. Returns when the socket closes; throws on handshake errors.
+    sealed class RoomRestrictedException : Exception { public RoomRestrictedException(string m) : base(m) { } }
+
+    // One websocket session to TikTok. Returns when the socket closes; throws on handshake errors
+    // or when TikTok refuses to let an anonymous viewer enter the room (private / restricted LIVE).
     sealed class TikTokSession
     {
         public Action OnOpen;
         public Action<LiveEvent> OnEvent;
         public Action<string> Log;
-        const int StaleMs = 60000, HeartbeatMs = 10000;
+        public bool EnteredRoom;          // TikTok answered im_enter_room (room accepted us)
+        public string EndReason = "";
+        const int HeartbeatMs = 10000, DeadMs = 90000;
+        // If the server closes right after im_enter_room without ever answering it, the room is
+        // private/restricted for anonymous viewers.
+        const string RestrictedCloseReason = "payload_handler_im_enter_room";
+
+        void L(string s) { if (Log != null) Log(s); }
 
         public async Task RunAsync(string roomId, string ttwid, string ua, CancellationToken ct)
         {
+            EnteredRoom = false;
+            EndReason = "";
             using (var ws = new RawWebSocket())
             using (ct.Register(() => ws.Abort()))
             {
@@ -370,54 +403,72 @@ namespace AgentsiiLiveAlerts
                 };
                 await ws.ConnectAsync(new Uri(TikTokApi.BuildWssUrl(roomId)), headers, 15000).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
+                L("websocket open: " + ws.NegotiatedProtocol + ", " + ws.HandshakeInfo);
 
                 Func<byte[], Task> send = b => ws.SendBinaryAsync(b);
                 await send(TikTokApi.Heartbeat(roomId)).ConfigureAwait(false);
                 await send(TikTokApi.EnterRoom(roomId)).ConfigureAwait(false);
-                if (OnOpen != null) OnOpen();
+                // "Connected" is reported only once TikTok answers im_enter_room (see ProcessFrame),
+                // because a private/restricted LIVE closes the socket right after the enter request.
 
-                // heartbeat every 10s; close the socket if nothing arrives for 60s (stale)
-                long lastData = DateTime.UtcNow.Ticks;
+                // Keep-alive: TikTok "hb" every 10s + a websocket ping every 15s. The connection is only
+                // considered dead when NOTHING (data, ping or pong) arrived for 90s. A quiet LIVE with no
+                // chat/likes is not a lost connection.
                 var stop = new CancellationTokenSource();
                 var hbTask = Task.Run(async () =>
                 {
+                    int tick = 0;
                     try
                     {
                         while (!stop.IsCancellationRequested)
                         {
                             await Task.Delay(HeartbeatMs, stop.Token).ConfigureAwait(false);
-                            if ((DateTime.UtcNow - new DateTime(Interlocked.Read(ref lastData))).TotalMilliseconds > StaleMs)
+                            tick++;
+                            double silent = (DateTime.UtcNow - new DateTime(Interlocked.Read(ref ws.LastReceivedTicks))).TotalMilliseconds;
+                            if (silent > DeadMs)
                             {
-                                if (Log != null) Log("no data for 60s, reconnecting");
+                                L("no frames (incl. ping/pong) for " + (int)(silent / 1000) + "s, reconnecting");
+                                EndReason = "no data from TikTok for " + (int)(silent / 1000) + "s";
                                 ws.Abort();
                                 return;
                             }
                             await send(TikTokApi.Heartbeat(roomId)).ConfigureAwait(false);
+                            if (tick % 2 == 0) { try { await ws.SendPingAsync().ConfigureAwait(false); } catch { } } // websocket ping every 20s
                         }
                     }
                     catch { }
                 });
 
+                bool restricted = false;
+                string readError = null;
                 try
                 {
                     while (!ct.IsCancellationRequested && ws.IsOpen)
                     {
                         byte[] msg = await ws.ReceiveMessageAsync().ConfigureAwait(false);
                         if (msg == null) break;
-                        Interlocked.Exchange(ref lastData, DateTime.UtcNow.Ticks);
                         try { await ProcessFrame(msg, roomId, send).ConfigureAwait(false); }
-                        catch (Exception e) { if (Log != null) Log("frame: " + e.Message); }
+                        catch (Exception e) { L("frame: " + e.Message); }
                     }
                 }
                 catch (Exception e)
                 {
-                    if (!ct.IsCancellationRequested && Log != null) Log("socket closed: " + e.Message);
+                    if (!ct.IsCancellationRequested) readError = e.Message;
                 }
                 finally
                 {
                     stop.Cancel();
-                    ws.Abort();
                 }
+                string why = ws.EndReason.Length > 0 ? ws.EndReason : (readError ?? EndReason);
+                if (why.Length == 0) why = ct.IsCancellationRequested ? "stopped" : "connection ended";
+                EndReason = why;
+                if (!ct.IsCancellationRequested)
+                {
+                    L("session ended: " + why + (EnteredRoom ? "" : " (room was never entered)"));
+                    restricted = !EnteredRoom && ws.CloseReason.IndexOf(RestrictedCloseReason, StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+                ws.Abort();
+                if (restricted) throw new RoomRestrictedException(why);
             }
         }
 
@@ -429,6 +480,14 @@ namespace AgentsiiLiveAlerts
                 if (f.Number == 2) logId = f.Varint;
                 else if (f.Number == 7) payloadType = Pb.Str(f);
                 else if (f.Number == 8) payload = f.Bytes;
+            }
+            if (payloadType == "im_enter_room_resp" || (payloadType == "msg" && payload != null))
+            {
+                if (!EnteredRoom)
+                {
+                    EnteredRoom = true;
+                    if (OnOpen != null) OnOpen();
+                }
             }
             if (payloadType != "msg" || payload == null) return;
             byte[] resp = TikTokApi.GunzipIfNeeded(payload);

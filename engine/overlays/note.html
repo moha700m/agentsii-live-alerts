@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="favicon.ico">
+<title>agentsii — On-stream text</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  #stage{position:absolute;inset:0;overflow:hidden}
+  #note{
+    position:absolute;left:50%;
+    display:flex;flex-direction:column;align-items:center;
+    max-width:calc(var(--u)*1500);
+    padding:calc(var(--u)*26) calc(var(--u)*64) calc(var(--u)*30);
+    border-radius:calc(var(--u)*44);
+    direction:rtl;text-align:center;
+    opacity:0;transform:translate(-50%,calc(var(--u)*-28)) scale(.96);filter:blur(14px);
+    transition:opacity 520ms var(--ease-out),transform 620ms var(--ease-out),filter 520ms var(--ease-out);
+    will-change:transform,opacity,filter;
+  }
+  #note.show{opacity:1;transform:translate(-50%,0) scale(1);filter:blur(0)}
+  /* gradient accent line along the bottom edge */
+  #note .accent{
+    position:absolute;left:calc(var(--u)*56);right:calc(var(--u)*56);bottom:calc(var(--u)*-1.5);
+    height:calc(var(--u)*3.5);border-radius:99px;background:var(--grad);
+    filter:drop-shadow(0 0 calc(var(--u)*12) rgba(99,102,241,.8));
+    transform-origin:center;transform:scaleX(0);
+    transition:transform 900ms var(--ease-out) 220ms;
+  }
+  #note.show .accent{transform:scaleX(1)}
+  .label{
+    display:inline-flex;align-items:center;gap:calc(var(--u)*12);
+    font-size:calc(var(--u)*28);font-weight:500;letter-spacing:.02em;
+    color:var(--muted);margin-bottom:calc(var(--u)*8);
+    transition:opacity 300ms var(--ease-out);
+  }
+  .label:empty{display:none}
+  .label i{width:calc(var(--u)*12);height:calc(var(--u)*12);border-radius:50%;background:var(--grad);
+    box-shadow:0 0 calc(var(--u)*14) rgba(139,92,246,.9)}
+  .txtwrap{position:relative;display:grid;place-items:center;min-height:calc(var(--u)*110)}
+  .txt{
+    grid-area:1/1;
+    font-size:calc(var(--u)*76);font-weight:700;line-height:1.35;color:var(--text);
+    text-shadow:0 calc(var(--u)*4) calc(var(--u)*30) rgba(0,0,0,.45);
+    white-space:pre-wrap;
+    transition:opacity 420ms var(--ease-out),transform 520ms var(--ease-out),filter 420ms var(--ease-out);
+  }
+  .txt.enter{opacity:0;transform:translateY(calc(var(--u)*26)) scale(.985);filter:blur(10px)}
+  .txt.leave{opacity:0;transform:translateY(calc(var(--u)*-26)) scale(.985);filter:blur(10px)}
+
+  body.vertical #note{max-width:calc(var(--u)*960);padding:calc(var(--u)*30) calc(var(--u)*56) calc(var(--u)*36)}
+  body.vertical .txt{font-size:calc(var(--u)*84)}
+
+  /* demo backdrop only when ?bg=1 */
+  body.demo-bg{background:radial-gradient(120% 90% at 20% 0%,#1c2340 0%,#0b0d18 45%,#05060c 100%)!important}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="note" class="glass gborder">
+    <div class="sweep"></div>
+    <div class="label" id="label"></div>
+    <div class="txtwrap" id="wrap"><div class="txt" id="txt"></div></div>
+    <div class="accent"></div>
+  </div>
+</div>
+<script>
+/*
+ On-stream text overlay ("وش أسوي الحين" / "وش تبون الحين؟").
+ Controlled live from the agentsii Live Alerts app ("On-stream text" box -> Show / Hide).
+ URL params:
+   text    fallback text when the app is not connected   (default: none)
+   title   small label above the text                    (default: none)
+   show    1 = show the ?text= fallback even without app (default: 1)
+   pos     top | middle | bottom                          (default: top)
+   offset  distance from edge (1080-design px)            (default: 70 landscape / 260 vertical)
+   orient  auto | landscape | vertical
+   scale   size multiplier
+   port    local app websocket port                       (default: 21213)
+   bg      1 = demo background (preview only)
+*/
+(function(){
+  const q=new URLSearchParams(location.search);
+  const get=(k,d)=>q.has(k)?q.get(k):d;
+  const orient=get('orient','auto');
+  const vertical = orient==='vertical' || (orient==='auto' && innerHeight>innerWidth);
+  document.body.classList.toggle('vertical',vertical);
+  if(get('bg','0')==='1') document.body.classList.add('demo-bg');
+  const scale=parseFloat(get('scale','1'))||1;
+  const u = vertical ? innerWidth/1080 : innerHeight/1080;
+  document.documentElement.style.setProperty('--u',(u*scale)+'px');
+
+  const note=document.getElementById('note'), label=document.getElementById('label'), wrap=document.getElementById('wrap');
+  let txt=document.getElementById('txt');
+  const pos=get('pos','top');
+  const defOff = vertical ? 260 : 70;
+  const off=(parseFloat(get('offset',defOff)))*u*scale;
+  note.style.top=''; note.style.bottom='';
+  if(pos==='bottom'){ note.style.bottom=off+'px'; }
+  else if(pos==='middle'){ note.style.top='50%'; note.style.marginTop=-(note.offsetHeight/2)+'px'; }
+  else { note.style.top=off+'px'; }
+
+  let curText=null, curTitle=null, shown=false;
+  function setLabel(t){
+    t=(t||'').trim();
+    if(t===curTitle) return;
+    curTitle=t;
+    label.innerHTML='';
+    if(t){ const i=document.createElement('i'); label.appendChild(i); const s=document.createElement('span'); s.textContent=t; label.appendChild(s); }
+  }
+  function setText(t, animate){
+    t=(t||'').replace(/\r/g,'');
+    if(t===curText) return;
+    const first = curText===null;
+    curText=t;
+    if(first || !animate || !shown){ txt.textContent=t; txt.classList.remove('enter','leave'); return; }
+    const old=txt;
+    old.classList.add('leave');
+    const n=document.createElement('div'); n.className='txt enter'; n.textContent=t;
+    wrap.appendChild(n);
+    // force reflow then animate in
+    void n.offsetWidth;
+    requestAnimationFrame(()=>{ n.classList.remove('enter'); });
+    setTimeout(()=>{ if(old.parentNode) old.parentNode.removeChild(old); }, 560);
+    txt=n;
+  }
+  function setVisible(v){
+    shown=!!v && (curText||'').trim().length>0;
+    note.classList.toggle('show',shown);
+  }
+  function apply(d, animate){
+    if(!d) return;
+    setLabel(d.title);
+    setText(d.text, animate);
+    setVisible(d.visible===true || d.visible==='true' || d.visible===1);
+  }
+
+  // fallback from URL
+  const urlText=get('text','');
+  if(urlText){ apply({title:get('title',''), text:urlText, visible:get('show','1')!=='0'}, false); }
+
+  // live control from the local app
+  const port=get('port','21213');
+  let appSeen=false;
+  function connect(){
+    let ws;
+    try{ ws=new WebSocket('ws://127.0.0.1:'+port+'/'); }catch(e){ setTimeout(connect,3000); return; }
+    ws.onmessage=ev=>{
+      let m; try{ m=JSON.parse(ev.data); }catch(e){ return; }
+      if(m.event==='note'){ appSeen=true; apply(m.data||{}, true); }
+    };
+    ws.onclose=()=>setTimeout(connect,3000);
+    ws.onerror=()=>{ try{ ws.close(); }catch(e){} };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

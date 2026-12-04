@@ -108,11 +108,39 @@ namespace AgentsiiLiveAlerts
             return ms.ToArray();
         }
 
+        // ---------------- CORS / Private Network Access ----------------
+        // The public https overlay pages (agentsii-live.saad-cloud-2026.workers.dev) connect to this
+        // local server. Chromium's Private Network Access sends the header
+        // "Access-Control-Request-Private-Network: true" and needs
+        // "Access-Control-Allow-Private-Network: true" back (also on websocket upgrades).
+        static void AddCors(HttpListenerContext ctx)
+        {
+            try
+            {
+                string origin = ctx.Request.Headers["Origin"];
+                var h = ctx.Response.Headers;
+                h["Access-Control-Allow-Origin"] = string.IsNullOrEmpty(origin) ? "*" : origin;
+                h["Vary"] = "Origin";
+                h["Access-Control-Allow-Private-Network"] = "true";
+                h["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+                string reqHeaders = ctx.Request.Headers["Access-Control-Request-Headers"];
+                h["Access-Control-Allow-Headers"] = string.IsNullOrEmpty(reqHeaders) ? "Content-Type" : reqHeaders;
+            }
+            catch { }
+        }
+
         // ---------------- request handling ----------------
         async Task Handle(HttpListenerContext ctx)
         {
             try
             {
+                AddCors(ctx);
+                if (ctx.Request.HttpMethod == "OPTIONS")
+                {
+                    ctx.Response.StatusCode = 204;
+                    ctx.Response.Close();
+                    return;
+                }
                 if (ctx.Request.IsWebSocketRequest)
                 {
                     await HandleWebSocket(ctx).ConfigureAwait(false);
@@ -188,6 +216,31 @@ namespace AgentsiiLiveAlerts
                 Json(ctx, "{\"ok\":true}");
                 return;
             }
+            if (p == "/api/note")
+            {
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    var body = ReadBody(ctx.Request);
+                    string text = BodyStr(body, "text");
+                    string title = body.ContainsKey("title") ? BodyStr(body, "title") : noteTitle;
+                    bool visible = noteVisible;
+                    object v;
+                    if (body.TryGetValue("visible", out v) && v != null)
+                    {
+                        string vs = Convert.ToString(v).ToLowerInvariant();
+                        visible = vs == "true" || vs == "1";
+                    }
+                    SetNote(title, text, visible);
+                }
+                Json(ctx, NoteJson());
+                return;
+            }
+            if (p == "/api/log")
+            {
+                ctx.Response.Headers["Cache-Control"] = "no-store";
+                WriteText(ctx, 200, "text/plain; charset=utf-8", AppLog.RecentText());
+                return;
+            }
             WriteText(ctx, 404, "application/json; charset=utf-8", "{\"error\":\"not found\"}");
         }
 
@@ -210,6 +263,8 @@ namespace AgentsiiLiveAlerts
                 };
                 lock (clients) d["overlayClients"] = clients.Count;
                 d["port"] = Port;
+                d["lastError"] = lastError;
+                d["note"] = new Dictionary<string, object> { { "title", noteTitle }, { "text", noteText }, { "visible", noteVisible } };
                 return json.Serialize(d);
             }
         }
@@ -233,6 +288,7 @@ namespace AgentsiiLiveAlerts
             var c = new WsClient { Sock = wsc.WebSocket };
             lock (clients) clients.Add(c);
             await SendTo(c, json.Serialize(new Dictionary<string, object> { { "event", "config" }, { "data", new Dictionary<string, object> { { "provider", "agentsii-live-alerts" }, { "version", Version } } } })).ConfigureAwait(false);
+            await SendTo(c, NoteMessage()).ConfigureAwait(false);
             var buf = new byte[4096];
             try
             {
@@ -305,6 +361,33 @@ namespace AgentsiiLiveAlerts
         volatile bool liveEnded = false;
         volatile string lastError = null;
 
+        // ---------------- on-stream text ("note") ----------------
+        string noteTitle = "", noteText = "";
+        bool noteVisible = false;
+
+        public void SetNote(string title, string text, bool visible)
+        {
+            lock (sync)
+            {
+                noteTitle = title ?? "";
+                noteText = text ?? "";
+                noteVisible = visible;
+            }
+            string msg = NoteMessage();
+            WsClient[] snapshot;
+            lock (clients) snapshot = clients.ToArray();
+            foreach (var c in snapshot) { var cc = c; Task.Run(() => SendTo(cc, msg)); }
+            Log("on-stream text " + (visible ? "shown" : "hidden") + (visible && !string.IsNullOrEmpty(text) ? ": " + text : ""));
+        }
+
+        Dictionary<string, object> NoteDict()
+        {
+            lock (sync)
+                return new Dictionary<string, object> { { "title", noteTitle }, { "text", noteText }, { "visible", noteVisible } };
+        }
+        string NoteMessage() { return json.Serialize(new Dictionary<string, object> { { "event", "note" }, { "data", NoteDict() } }); }
+        public string NoteJson() { return json.Serialize(NoteDict()); }
+
         // ---------------- TikTok connection management ----------------
         void SetState(int myRun, string st, string msg)
         {
@@ -355,7 +438,8 @@ namespace AgentsiiLiveAlerts
         {
             while (!ct.IsCancellationRequested && myRun == runId)
             {
-                SetState(myRun, "connecting", "Connecting to @" + user + "...");
+                string prev; lock (sync) prev = state;
+                if (prev != "private") SetState(myRun, "connecting", "Connecting to @" + user + "...");
                 RoomInfo info = null; string checkErr = null;
                 try { info = await Task.Run(() => TikTokApi.CheckOnline(user, 15000)).ConfigureAwait(false); }
                 catch (Exception e) { checkErr = e.Message; }
@@ -374,27 +458,32 @@ namespace AgentsiiLiveAlerts
                 }
                 if (info.State == RoomState.Offline)
                 {
+                    if (prev == "private") Log("the private/restricted LIVE ended");
                     SetState(myRun, "waiting", "@" + user + " is not live yet. Waiting... (checking every 15s)");
                     await Sleep(PollOfflineMs, ct).ConfigureAwait(false);
                     continue;
                 }
                 lock (sync) { if (myRun == runId) roomId = info.RoomId; }
                 liveEnded = false;
-                lastError = null;
+                if (prev != "private") lastError = null;
+                Log("room " + info.RoomId + " is live (@" + user + ")");
 
-                // websocket sessions with reconnect (same policy as piratetok supervisor)
+                // websocket sessions with reconnect
                 string ttwid = null, ua = null;
                 int attempt = 0; bool opened = false;
+                int quickDrops = 0;
                 const int MaxRetries = 20;
                 while (!ct.IsCancellationRequested && myRun == runId && !liveEnded)
                 {
                     string end = "failed";
+                    bool restricted = false;
                     try
                     {
                         if (ttwid == null)
                         {
                             ua = TikTokApi.RandomUa();
                             ttwid = await Task.Run(() => TikTokApi.FetchTtwid(ua, 10000, ct)).ConfigureAwait(false);
+                            Log("ttwid cookie obtained");
                         }
                     }
                     catch (Exception e) { Log("ttwid: " + e.Message); lastError = "ttwid: " + e.Message; }
@@ -412,8 +501,14 @@ namespace AgentsiiLiveAlerts
                         {
                             await session.RunAsync(info.RoomId, ttwid, ua, ct).ConfigureAwait(false);
                             end = (DateTime.UtcNow - started).TotalSeconds >= 30 ? "healthy" : "failed";
+                            if (session.EndReason.Length > 0 && !ct.IsCancellationRequested) lastError = session.EndReason;
                         }
-                        catch (DeviceBlockedException) { end = "blocked"; ttwid = null; }
+                        catch (RoomRestrictedException e)
+                        {
+                            restricted = true;
+                            lastError = e.Message;
+                        }
+                        catch (DeviceBlockedException) { end = "blocked"; ttwid = null; lastError = "TikTok blocked this connection (DEVICE_BLOCKED)"; Log(lastError); }
                         catch (Exception e)
                         {
                             Log("session: " + e.Message); lastError = e.Message;
@@ -421,8 +516,28 @@ namespace AgentsiiLiveAlerts
                             end = healthy ? "healthy" : "failed";
                             if (!healthy) ttwid = null;
                         }
+                        double secs = (DateTime.UtcNow - started).TotalSeconds;
+                        if (!restricted && !session.EnteredRoom && secs < 15 && !ct.IsCancellationRequested)
+                        {
+                            quickDrops++;
+                            if (quickDrops >= 2)
+                            {
+                                int code = await Task.Run(() => TikTokApi.RoomInfoStatus(info.RoomId, 10000)).ConfigureAwait(false);
+                                Log("room/info status_code=" + code + " after " + quickDrops + " quick drops before entering the room");
+                                if (code == 4003255) restricted = true;
+                            }
+                        }
+                        else if (session.EnteredRoom) quickDrops = 0;
                     }
                     if (ct.IsCancellationRequested || myRun != runId || liveEnded) break;
+                    if (restricted)
+                    {
+                        // Private / restricted LIVE: TikTok closes anonymous viewers right after they try to enter.
+                        SetState(myRun, "private", "Your LIVE is private or restricted. Alerts need a public LIVE. Checking again every 30s...");
+                        Log("LIVE is private/restricted: stopping the reconnect loop, re-checking every 30s");
+                        await Sleep(30000, ct).ConfigureAwait(false);
+                        break; // back to the outer loop: re-check the room (new public LIVE gets a new room id)
+                    }
                     attempt = end == "healthy" ? 1 : attempt + 1;
                     if (attempt > MaxRetries) break;
                     int delay = end == "blocked" ? 2000 : Math.Min((int)Math.Pow(2, attempt) * 1000, 30000);
@@ -432,6 +547,8 @@ namespace AgentsiiLiveAlerts
                     await Sleep(delay, ct).ConfigureAwait(false);
                 }
                 if (ct.IsCancellationRequested || myRun != runId) return;
+                string cur; lock (sync) cur = state;
+                if (cur == "private") continue;
                 // stream ended or retry budget spent -> keep checking whether the user is live
                 SetState(myRun, "waiting", "Disconnected from @" + user + ". Waiting for the LIVE...");
                 await Sleep(PollOfflineMs, ct).ConfigureAwait(false);

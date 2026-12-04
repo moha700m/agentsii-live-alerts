@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_TAG: v1.1.0
+  RELEASE_TAG: v1.2.0
 
 jobs:
   windows:
@@ -174,6 +174,67 @@ jobs:
         env:
           CANDIDATES: pickemstore,stef_gamingg,solkinteh,tolik_duong,cucainhat2000,vamps.coven,saempt,kktiktok6688,muonkiepnhansinh0402,kimchimagic
 
+      - name: Extra checks (quiet stream > 2 min, note overlay, PNA headers, log)
+        shell: powershell
+        run: |
+          $port = 0
+          foreach ($cand in 21213,21214,21215,21216,18080) { try { $r = Invoke-RestMethod "http://127.0.0.1:$cand/api/status" -TimeoutSec 2; $port = $cand; break } catch {} }
+          "port: $port"
+          # PNA / CORS: preflight and websocket upgrade from the public https origin
+          $h = @{ 'Origin' = 'https://agentsii-live.saad-cloud-2026.workers.dev'; 'Access-Control-Request-Method' = 'GET'; 'Access-Control-Request-Private-Network' = 'true' }
+          $pre = Invoke-WebRequest -UseBasicParsing -Method Options "http://127.0.0.1:$port/" -Headers $h
+          "OPTIONS preflight -> $($pre.StatusCode) ACAO=$($pre.Headers['Access-Control-Allow-Origin']) ACPN=$($pre.Headers['Access-Control-Allow-Private-Network'])"
+          $tcp = New-Object System.Net.Sockets.TcpClient('127.0.0.1', $port)
+          $ns = $tcp.GetStream()
+          $req = "GET / HTTP/1.1`r`nHost: 127.0.0.1:$port`r`nUpgrade: websocket`r`nConnection: Upgrade`r`nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==`r`nSec-WebSocket-Version: 13`r`nOrigin: https://agentsii-live.saad-cloud-2026.workers.dev`r`n`r`n"
+          $rb = [Text.Encoding]::ASCII.GetBytes($req); $ns.Write($rb, 0, $rb.Length)
+          Start-Sleep 1
+          $buf = New-Object byte[] 4096; $n = $ns.Read($buf, 0, $buf.Length)
+          $respText = [Text.Encoding]::UTF8.GetString($buf, 0, $n)
+          "WS upgrade response headers:"; ($respText -split "`r`n" | Where-Object { $_ -match '^(HTTP/|Access-Control|Upgrade)' })
+          $tcp.Close()
+          # note overlay
+          $nr = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/note"; "local /note -> $($nr.StatusCode) $($nr.RawContentLength) bytes"
+          $noteJob = Start-Job -ArgumentList $port -ScriptBlock {
+            param($port)
+            $ws = New-Object System.Net.WebSockets.ClientWebSocket
+            $ws.ConnectAsync([Uri]"ws://127.0.0.1:$port/", [Threading.CancellationToken]::None).Wait()
+            $buf = New-Object byte[] 65536
+            $end = (Get-Date).AddSeconds(12)
+            while ($ws.State -eq 'Open' -and (Get-Date) -lt $end) {
+              $ms = New-Object IO.MemoryStream
+              $t = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None)
+              if (-not $t.Wait(15000)) { break }
+              $r = $t.Result
+              $ms.Write($buf, 0, $r.Count)
+              $s = [Text.Encoding]::UTF8.GetString($ms.ToArray())
+              if ($s -like '*"note"*') { "NOTE-MSG " + $s }
+            }
+          }
+          Start-Sleep 2
+          $body = [Text.Encoding]::UTF8.GetBytes('{"title":"الآن","text":"وش أسوي الحين","visible":true}')
+          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8' | ConvertTo-Json -Compress
+          Start-Sleep 2
+          $body = [Text.Encoding]::UTF8.GetBytes('{"text":"وش تبون الحين؟ اكتبوا بالتعليقات","visible":true}')
+          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8' | ConvertTo-Json -Compress
+          Start-Sleep 2
+          $body = [Text.Encoding]::UTF8.GetBytes('{"visible":false}')
+          Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/note" -Body $body -ContentType 'application/json; charset=utf-8' | ConvertTo-Json -Compress
+          Wait-Job $noteJob -Timeout 15 | Out-Null
+          Receive-Job $noteJob | Where-Object { $_ -like 'NOTE-MSG*' }
+          Stop-Job $noteJob -ErrorAction SilentlyContinue
+          # quiet-stream stability: keep the live connection running past 2 minutes total
+          $t0 = Get-Date
+          for ($i = 1; $i -le 5; $i++) {
+            Start-Sleep 20
+            $st = Invoke-RestMethod "http://127.0.0.1:$port/api/status"
+            "t+{0}s state={1} msg={2} counts={3}" -f [int]((Get-Date) - $t0).TotalSeconds, $st.state, $st.message, ($st.counts | ConvertTo-Json -Compress)
+          }
+          $log = Join-Path $env:APPDATA 'agentsii\LiveAlerts\log.txt'
+          "log file exists: $(Test-Path $log)"
+          if (Test-Path $log) { "---- log.txt (last 40 lines) ----"; Get-Content $log -Encoding UTF8 | Select-Object -Last 40; "---- end log ----" }
+          "settings: "; Get-Content (Join-Path $env:APPDATA 'agentsii\LiveAlerts\settings.json') -Encoding UTF8 -ErrorAction SilentlyContinue
+
       - name: Defender detection check after running
         shell: powershell
         run: |
@@ -197,8 +258,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            v1.2.0
+            - Private LIVE: shows "Private LIVE - Your LIVE is private. Alerts need a public LIVE." instead of looping on Reconnecting.
+            - Quiet streams: no longer reconnects just because nothing happened for 60s; replies to TikTok pings.
+            - Overlay links in the app are now the https links for TikTok LIVE Studio; local links are under "Local links".
+            - New "On-stream text" box (Show / Hide + presets) with a new overlay: https://agentsii-live.saad-cloud-2026.workers.dev/note
+            - Log file at %APPDATA%\agentsii\LiveAlerts\log.txt, with Show log / Copy log buttons. Room ID and last error shown in the app.
+            Single native Windows app: no bundled Node runtime, no extraction, no child processes.
         run: |
-          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --title "agentsii Live Alerts v1.1.0" --notes "Single native Windows app: no bundled Node runtime, no extraction, no child processes. Enter your TikTok username and press Start, then add the local overlay links to OBS / TikTok LIVE Studio."
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --title "agentsii Live Alerts v1.2.0" --notes "$NOTES"
           gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" dist/agentsii-Live-Alerts.exe dist/SHA256SUMS.txt --clobber
-          if [ -f shots/app-window.png ]; then gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" shots/app-window.png --clobber; fi
+          for f in shots/*.png; do [ -f "$f" ] && gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" "$f" --clobber; done
           gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --latest

@@ -21,6 +21,13 @@ namespace AgentsiiLiveAlerts
         readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
         readonly RandomNumberGenerator rng = RandomNumberGenerator.Create();
         public bool IsOpen { get; private set; }
+        public string NegotiatedProtocol = "";
+        public string HandshakeInfo = "";
+        /// <summary>UTC ticks of the last frame received (any opcode, including ping/pong).</summary>
+        public long LastReceivedTicks = DateTime.UtcNow.Ticks;
+        public int? CloseCode;
+        public string CloseReason = "";
+        public string EndReason = "";
 
         public async Task ConnectAsync(Uri uri, IList<KeyValuePair<string, string>> headers, int timeoutMs)
         {
@@ -36,7 +43,9 @@ namespace AgentsiiLiveAlerts
             if (secure)
             {
                 var ssl = new SslStream(s, false);
-                await ssl.AuthenticateAsClientAsync(uri.Host, null, SslProtocols.Tls12, true).ConfigureAwait(false);
+                // SslProtocols.None = let Windows (SChannel) pick the best TLS version it supports (TLS 1.2 / 1.3).
+                await ssl.AuthenticateAsClientAsync(uri.Host, null, SslProtocols.None, true).ConfigureAwait(false);
+                NegotiatedProtocol = ssl.SslProtocol.ToString();
                 s = ssl;
             }
             stream = s;
@@ -85,6 +94,9 @@ namespace AgentsiiLiveAlerts
                 int k = lines[i].IndexOf(':');
                 if (k > 0) hdr[lines[i].Substring(0, k).Trim()] = lines[i].Substring(k + 1).Trim();
             }
+            string hopt; hdr.TryGetValue("handshake-options", out hopt);
+            string hmsg; hdr.TryGetValue("handshake-msg", out hmsg);
+            HandshakeInfo = status + " handshake-msg=" + (hmsg ?? "") + (hopt != null ? " handshake-options=" + hopt.Trim() : "");
             if (!status.Contains(" 101"))
             {
                 string msg; hdr.TryGetValue("handshake-msg", out msg);
@@ -110,7 +122,7 @@ namespace AgentsiiLiveAlerts
             while (off < count)
             {
                 int n = await stream.ReadAsync(buf, off, count - off).ConfigureAwait(false);
-                if (n <= 0) throw new IOException("connection closed");
+                if (n <= 0) { EndReason = "connection closed by server (no close frame)"; throw new IOException(EndReason); }
                 off += n;
             }
         }
@@ -141,6 +153,7 @@ namespace AgentsiiLiveAlerts
         }
 
         public Task SendBinaryAsync(byte[] payload) { return SendAsync(payload, 0x2); }
+        public Task SendPingAsync() { return SendAsync(new byte[0], 0x9); }
 
         // Returns the next complete data message, or null when the server closes the connection.
         public async Task<byte[]> ReceiveMessageAsync()
@@ -168,8 +181,17 @@ namespace AgentsiiLiveAlerts
                 if (len > 0) await ReadExact(data, (int)len).ConfigureAwait(false);
                 if (masked) for (int i = 0; i < data.Length; i++) data[i] ^= mk[i & 3];
 
-                if (opcode == 0x8) { IsOpen = false; try { await SendAsync(new byte[0], 0x8).ConfigureAwait(false); } catch { } return null; }
-                if (opcode == 0x9) { try { await SendAsync(data, 0xA).ConfigureAwait(false); } catch { } continue; }
+                Interlocked.Exchange(ref LastReceivedTicks, DateTime.UtcNow.Ticks);
+                if (opcode == 0x8)
+                {
+                    if (data.Length >= 2) CloseCode = (data[0] << 8) | data[1];
+                    if (data.Length > 2) CloseReason = Encoding.UTF8.GetString(data, 2, data.Length - 2);
+                    EndReason = "server closed the websocket (code " + (CloseCode.HasValue ? CloseCode.Value.ToString() : "none") + (CloseReason.Length > 0 ? ", reason: " + CloseReason : "") + ")";
+                    IsOpen = false;
+                    try { await SendAsync(data.Length >= 2 ? new byte[] { data[0], data[1] } : new byte[0], 0x8).ConfigureAwait(false); } catch { }
+                    return null;
+                }
+                if (opcode == 0x9) { try { await SendAsync(data, 0xA).ConfigureAwait(false); } catch { } continue; } // reply to server pings
                 if (opcode == 0xA) continue;
                 message.Write(data, 0, data.Length);
                 if (fin) return message.ToArray();

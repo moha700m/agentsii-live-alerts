@@ -107,6 +107,23 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="NoteInput" TargetType="TextBox">
+      <Setter Property="Foreground" Value="#F5F5F7"/>
+      <Setter Property="CaretBrush" Value="#F5F5F7"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="bd" Background="#0C0C14" CornerRadius="12" BorderBrush="#26FFFFFF" BorderThickness="1" Padding="14,0">
+              <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="#8B5CF6"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
 
   <Grid>
@@ -156,6 +173,7 @@
           <StackPanel Grid.Column="1">
             <TextBlock x:Name="StatusTitle" Text="Ready" Foreground="#F5F5F7" FontSize="15" FontWeight="SemiBold"/>
             <TextBlock x:Name="StatusMsg" Text="Enter your username and press Start." Foreground="#9A9AA3" FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            <TextBlock x:Name="StatusDetails" Text="" Foreground="#6E6E78" FontSize="11.5" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
           </StackPanel>
         </Grid>
       </Border>
@@ -169,14 +187,42 @@
         <Border Style="{StaticResource CardBorder}" Padding="8,10"><StackPanel><TextBlock x:Name="CntChat" Text="0" Foreground="#F5F5F7" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/><TextBlock Text="Chats" Foreground="#8E8E98" FontSize="11.5" HorizontalAlignment="Center"/></StackPanel></Border>
       </UniformGrid>
 
+      <!-- on-stream text -->
+      <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0" Padding="16,14">
+        <StackPanel>
+          <DockPanel Margin="0,0,0,8">
+            <TextBlock Text="On-stream text" Foreground="#F5F5F7" FontSize="14" FontWeight="SemiBold"/>
+            <TextBlock x:Name="NoteState" DockPanel.Dock="Right" HorizontalAlignment="Right" Text="Hidden" Foreground="#6E6E78" FontSize="12"/>
+          </DockPanel>
+          <TextBox x:Name="NoteTitle" Style="{StaticResource NoteInput}" Height="34" FontSize="13" Margin="0,0,0,6"
+                   FlowDirection="RightToLeft" xml:lang="ar-SA" ToolTip="Small label above the text (optional), e.g. الآن"/>
+          <TextBox x:Name="NoteText" Style="{StaticResource NoteInput}" Height="46" FontSize="18"
+                   FlowDirection="RightToLeft" xml:lang="ar-SA"/>
+          <DockPanel Margin="0,8,0,0">
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="NoteShow" Style="{StaticResource SmallBtn}" Content="Show" Margin="0,0,6,0"/>
+              <Button x:Name="NoteHide" Style="{StaticResource SmallBtn}" Content="Hide" Margin="0,0,14,0"/>
+              <Button x:Name="NotePreset1" Style="{StaticResource SmallBtn}" Margin="0,0,6,0"/>
+              <Button x:Name="NotePreset2" Style="{StaticResource SmallBtn}"/>
+            </StackPanel>
+          </DockPanel>
+          <TextBlock Text="Shows on the “On-stream text” overlay link. Change it any time while live; the overlay updates instantly." Foreground="#6E6E78" FontSize="12" Margin="2,8,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+
       <!-- overlay links -->
       <Border Style="{StaticResource CardBorder}" Margin="0,12,0,0" Padding="16,14">
         <StackPanel>
           <DockPanel Margin="0,0,0,8">
-            <TextBlock Text="Overlay links (local)" Foreground="#F5F5F7" FontSize="14" FontWeight="SemiBold"/>
-            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Text="Add as Browser / Link source" Foreground="#6E6E78" FontSize="12"/>
+            <TextBlock Text="Overlay links for TikTok LIVE Studio (https)" Foreground="#F5F5F7" FontSize="14" FontWeight="SemiBold"/>
+            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Text="Add as Link source" Foreground="#6E6E78" FontSize="12"/>
           </DockPanel>
           <StackPanel x:Name="LinksPanel"/>
+          <DockPanel Margin="0,10,0,4">
+            <TextBlock Text="Local links (OBS on this PC)" Foreground="#8E8E98" FontSize="12.5" VerticalAlignment="Center"/>
+            <Button x:Name="LocalToggle" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource SmallBtn}" Content="Show"/>
+          </DockPanel>
+          <StackPanel x:Name="LocalLinksPanel" Visibility="Collapsed"/>
         </StackPanel>
       </Border>
 
@@ -189,7 +235,11 @@
           <Button x:Name="TestLike" Style="{StaticResource SmallBtn}" Content="Like" Margin="0,0,6,0"/>
           <Button x:Name="TestChat" Style="{StaticResource SmallBtn}" Content="Chat"/>
         </StackPanel>
-        <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Text="© agentsii" Foreground="#5A5A64" FontSize="12" VerticalAlignment="Center"/>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="LogShow" Style="{StaticResource SmallBtn}" Content="Show log" Margin="0,0,6,0"/>
+          <Button x:Name="LogCopy" Style="{StaticResource SmallBtn}" Content="Copy log" Margin="0,0,12,0"/>
+          <TextBlock Text="© agentsii" Foreground="#5A5A64" FontSize="12" VerticalAlignment="Center"/>
+        </StackPanel>
       </DockPanel>
     </StackPanel>
   </Grid>

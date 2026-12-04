@@ -17,7 +17,7 @@ namespace AgentsiiLiveAlerts
 {
     static class Program
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
 
         [STAThread]
         public static int Main(string[] args)
@@ -57,12 +57,50 @@ namespace AgentsiiLiveAlerts
             catch { }
             return "agentsii";
         }
-        public static void SaveUsername(string u)
+        static Dictionary<string, object> ReadAll()
+        {
+            try
+            {
+                if (File.Exists(FilePath))
+                    return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(FilePath)) ?? new Dictionary<string, object>();
+            }
+            catch { }
+            return new Dictionary<string, object>();
+        }
+        static void WriteAll(Dictionary<string, object> d)
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "username", u } }), new UTF8Encoding(false));
+                File.WriteAllText(FilePath, new JavaScriptSerializer().Serialize(d), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+        static string Str(Dictionary<string, object> d, string k, string def)
+        {
+            object v;
+            return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : def;
+        }
+        public static void LoadNote(out string title, out string text, out bool visible)
+        {
+            var d = ReadAll();
+            title = Str(d, "noteTitle", "");
+            text = Str(d, "noteText", "وش أسوي الحين");
+            visible = Str(d, "noteVisible", "False").ToLowerInvariant() == "true";
+        }
+        public static void SaveNote(string title, string text, bool visible)
+        {
+            var d = ReadAll();
+            d["noteTitle"] = title; d["noteText"] = text; d["noteVisible"] = visible;
+            WriteAll(d);
+        }
+        public static void SaveUsername(string u)
+        {
+            try
+            {
+                var d = ReadAll();
+                d["username"] = u;
+                WriteAll(d);
             }
             catch { }
         }
@@ -85,8 +123,10 @@ namespace AgentsiiLiveAlerts
         readonly List<LinkRow> links = new List<LinkRow>();
         readonly JavaScriptSerializer json = new JavaScriptSerializer();
 
-        TextBox userBox; Button startBtn; TextBlock statusTitle, statusMsg; System.Windows.Shapes.Ellipse statusDot;
-        StackPanel linksPanel;
+        TextBox userBox; Button startBtn; TextBlock statusTitle, statusMsg, statusDetails; System.Windows.Shapes.Ellipse statusDot;
+        TextBox noteTitle, noteText; TextBlock noteState;
+        StackPanel linksPanel, localLinksPanel;
+        readonly List<LinkRow> localLinks = new List<LinkRow>();
 
         public Gui()
         {
@@ -98,6 +138,11 @@ namespace AgentsiiLiveAlerts
             statusTitle = (TextBlock)Window.FindName("StatusTitle");
             statusMsg = (TextBlock)Window.FindName("StatusMsg");
             statusDot = (System.Windows.Shapes.Ellipse)Window.FindName("StatusDot");
+            statusDetails = (TextBlock)Window.FindName("StatusDetails");
+            noteTitle = (TextBox)Window.FindName("NoteTitle");
+            noteText = (TextBox)Window.FindName("NoteText");
+            noteState = (TextBlock)Window.FindName("NoteState");
+            server.Log = AppLog.Write;
             linksPanel = (StackPanel)Window.FindName("LinksPanel");
 
             SetImage("LogoImg", "logo.png");
@@ -105,12 +150,57 @@ namespace AgentsiiLiveAlerts
 
             userBox.Text = Settings.LoadUsername();
 
-            AddLink("Alerts (follow / gift / like)", "/alert?tikfinity=1");
-            AddLink("Goal: followers", "/goal?type=followers&goal=100&tikfinity=1");
-            AddLink("Goal: likes", "/goal?type=likes&goal=5000&tikfinity=1");
-            AddLink("Live chat", "/chat?tikfinity=1");
-            AddLink("Bottom banner", "/banner");
-            AddLink("Starting soon", "/screen?type=starting&countdown=5:00");
+            localLinksPanel = (StackPanel)Window.FindName("LocalLinksPanel");
+            string[][] linkDefs = {
+                new[] { "On-stream text", "/note" },
+                new[] { "Alerts (follow / gift / like)", "/alert?tikfinity=1" },
+                new[] { "Goal: followers", "/goal?type=followers&goal=100&tikfinity=1" },
+                new[] { "Goal: likes", "/goal?type=likes&goal=5000&tikfinity=1" },
+                new[] { "Live chat", "/chat?tikfinity=1" },
+                new[] { "Bottom banner", "/banner" },
+                new[] { "Starting soon", "/screen?type=starting&countdown=5:00" },
+            };
+            foreach (var d in linkDefs) { AddLink(d[0], d[1]); AddLocalLink(d[0], d[1]); }
+            var localToggle = (Button)Window.FindName("LocalToggle");
+            localToggle.Click += (s, e) =>
+            {
+                bool show = localLinksPanel.Visibility != Visibility.Visible;
+                localLinksPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                localToggle.Content = show ? "Hide" : "Show";
+            };
+
+            // On-stream text
+            string savedTitle, savedText; bool savedVisible;
+            Settings.LoadNote(out savedTitle, out savedText, out savedVisible);
+            noteTitle.Text = savedTitle;
+            noteText.Text = savedText;
+            var preset1 = (Button)Window.FindName("NotePreset1");
+            var preset2 = (Button)Window.FindName("NotePreset2");
+            preset1.Content = Preset1; preset2.Content = Preset2;
+            preset1.FontFamily = ArabicFont; preset2.FontFamily = ArabicFont;
+            noteTitle.FontFamily = ArabicFont; noteText.FontFamily = ArabicFont;
+            preset1.Click += (s, e) => { noteText.Text = Preset1; ShowNote(true); };
+            preset2.Click += (s, e) => { noteText.Text = Preset2; ShowNote(true); };
+            ((Button)Window.FindName("NoteShow")).Click += (s, e) => ShowNote(true);
+            ((Button)Window.FindName("NoteHide")).Click += (s, e) => ShowNote(false);
+            noteText.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) ShowNote(true); };
+            noteTitle.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) ShowNote(true); };
+            var noteDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            noteDebounce.Tick += (s, e) => { noteDebounce.Stop(); if (noteVisible) PushNote(); };
+            noteText.TextChanged += (s, e) => { noteDebounce.Stop(); noteDebounce.Start(); };
+            noteTitle.TextChanged += (s, e) => { noteDebounce.Stop(); noteDebounce.Start(); };
+            noteVisible = savedVisible;
+            UpdateNoteState();
+
+            ((Button)Window.FindName("LogCopy")).Click += (s, e) =>
+            {
+                try { Clipboard.SetText(ReadLog()); } catch { }
+                var b = (Button)s; b.Content = "Copied";
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+                t.Tick += (a, c) => { b.Content = "Copy log"; t.Stop(); };
+                t.Start();
+            };
+            ((Button)Window.FindName("LogShow")).Click += (s, e) => ShowLogWindow();
 
             startBtn.Click += (s, e) => Toggle();
             userBox.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) Toggle(); };
@@ -170,7 +260,10 @@ namespace AgentsiiLiveAlerts
             }
         }
 
-        void AddLink(string name, string path)
+        void AddLink(string name, string path) { AddLinkTo(linksPanel, links, name, path); }
+        void AddLocalLink(string name, string path) { AddLinkTo(localLinksPanel, localLinks, name, path); }
+
+        void AddLinkTo(StackPanel panel, List<LinkRow> list, string name, string path)
         {
             var row = new LinkRow { Name = name, Path = path };
             var g = new Grid { Margin = new Thickness(0, 3, 0, 3) };
@@ -201,8 +294,8 @@ namespace AgentsiiLiveAlerts
             open.Click += (s, e) => { try { box.Focus(); box.SelectAll(); } catch { } };
             Grid.SetColumn(open, 5);
             g.Children.Add(label); g.Children.Add(box); g.Children.Add(copy); g.Children.Add(open);
-            linksPanel.Children.Add(g);
-            links.Add(row);
+            panel.Children.Add(g);
+            list.Add(row);
         }
 
         void SetStatus(string title, string msg, string color)
@@ -234,7 +327,9 @@ namespace AgentsiiLiveAlerts
         {
             port = p;
             engineReady = true;
+            server.SetNote(noteTitle.Text.Trim(), noteText.Text.Trim(), noteVisible);
             foreach (var l in links) l.Box.Text = LinkUrl(l.Path);
+            foreach (var l in localLinks) l.Box.Text = LocalLinkUrl(l.Path);
             SetStatus("Ready", "Enter your TikTok username and press Start.", "#6E6E78");
         }
 
@@ -264,7 +359,18 @@ namespace AgentsiiLiveAlerts
             return "{}";
         }
 
+        public const string PublicBase = "https://agentsii-live.saad-cloud-2026.workers.dev";
+
+        // Primary links: the public https pages (TikTok LIVE Studio rejects http://127.0.0.1 URLs).
+        // They connect back to this app's local websocket.
         string LinkUrl(string path)
+        {
+            string u = PublicBase + path;
+            if (port != 21213 && port != 0) u += (path.Contains("?") ? "&" : "?") + "port=" + port;
+            return u;
+        }
+
+        string LocalLinkUrl(string path)
         {
             string u = "http://127.0.0.1:" + port + path;
             if (port != 21213) u += (path.Contains("?") ? "&" : "?") + "port=" + port;
@@ -345,6 +451,7 @@ namespace AgentsiiLiveAlerts
                             case "waiting": SetStatus("Waiting for LIVE", msg, "#F5A524"); break;
                             case "connecting": SetStatus("Connecting...", msg, "#F5A524"); break;
                             case "reconnecting": SetStatus("Reconnecting...", msg, "#FF9F0A"); break;
+                            case "private": SetStatus("Private LIVE", "Your LIVE is private. Alerts need a public LIVE. (checking again every 30s)", "#FF9F0A"); break;
                             case "idle":
                                 if (msg == "Ready") SetStatus("Ready", "Enter your TikTok username and press Start.", "#6E6E78");
                                 else if (msg == "Stopped") SetStatus("Stopped", "Press Start to connect again.", "#6E6E78");
@@ -358,10 +465,101 @@ namespace AgentsiiLiveAlerts
                                 }
                                 break;
                         }
+                        // details line: room id + last error
+                        string rid = d.ContainsKey("roomId") && d["roomId"] != null ? Convert.ToString(d["roomId"]) : "";
+                        string lerr = d.ContainsKey("lastError") && d["lastError"] != null ? Convert.ToString(d["lastError"]) : "";
+                        string det = "";
+                        if (rid.Length > 0 && st != "idle") det = "Room ID: " + rid;
+                        if (lerr.Length > 0 && st != "connected" && st != "idle") det += (det.Length > 0 ? "   ·   " : "") + "Last error: " + lerr;
+                        if (statusDetails != null)
+                        {
+                            statusDetails.Text = det;
+                            statusDetails.Visibility = det.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                        }
                     }
                     catch { }
                 }));
             });
+        }
+
+        const string Preset1 = "وش أسوي الحين";
+        const string Preset2 = "وش تبون الحين؟ اكتبوا بالتعليقات";
+        static readonly FontFamily ArabicFont = new FontFamily("IBM Plex Sans Arabic, Segoe UI, Tahoma");
+        bool noteVisible = false;
+
+        void ShowNote(bool visible)
+        {
+            noteVisible = visible;
+            PushNote();
+        }
+
+        void PushNote()
+        {
+            string title = noteTitle.Text.Trim(), text = noteText.Text.Trim();
+            bool vis = noteVisible;
+            Settings.SaveNote(title, text, vis);
+            server.SetNote(title, text, vis);
+            UpdateNoteState();
+        }
+
+        void UpdateNoteState()
+        {
+            if (noteState == null) return;
+            noteState.Text = noteVisible ? "Showing on stream" : "Hidden";
+            noteState.Foreground = (Brush)new BrushConverter().ConvertFromString(noteVisible ? "#30D158" : "#6E6E78");
+        }
+
+        static string ReadLog()
+        {
+            try
+            {
+                if (!File.Exists(AppLog.FilePath)) return AppLog.RecentText();
+                using (var fs = new FileStream(AppLog.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var r = new StreamReader(fs, Encoding.UTF8))
+                {
+                    string all = r.ReadToEnd();
+                    // last ~300 lines
+                    var lines = all.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+                    int from = Math.Max(0, lines.Length - 300);
+                    return string.Join(Environment.NewLine, lines, from, lines.Length - from);
+                }
+            }
+            catch { return AppLog.RecentText(); }
+        }
+
+        // In-app log viewer (no external process such as Notepad is launched).
+        void ShowLogWindow()
+        {
+            var w = new Window
+            {
+                Title = "agentsii Live Alerts - Log", Width = 820, Height = 520, Owner = Window,
+                Background = (Brush)new BrushConverter().ConvertFromString("#07070C"), WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            var dock = new DockPanel { Margin = new Thickness(14) };
+            var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var path = new TextBlock { Text = "Log file: " + AppLog.FilePath, Foreground = (Brush)new BrushConverter().ConvertFromString("#8E8E98"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            var refresh = new Button { Content = "Refresh", Style = (Style)Window.FindResource("SmallBtn") };
+            var copy = new Button { Content = "Copy log", Style = (Style)Window.FindResource("SmallBtn"), Margin = new Thickness(6, 0, 0, 0) };
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            btns.Children.Add(refresh); btns.Children.Add(copy);
+            DockPanel.SetDock(btns, Dock.Right);
+            bar.Children.Add(btns); bar.Children.Add(path);
+            DockPanel.SetDock(bar, Dock.Top);
+            var box = new TextBox
+            {
+                IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                FontFamily = new FontFamily("Consolas"), FontSize = 12.5, FlowDirection = FlowDirection.LeftToRight,
+                Foreground = (Brush)new BrushConverter().ConvertFromString("#E5E5EA"),
+                Background = (Brush)new BrushConverter().ConvertFromString("#0C0C14"),
+                BorderBrush = (Brush)new BrushConverter().ConvertFromString("#26FFFFFF"), Padding = new Thickness(8)
+            };
+            Action load = () => { box.Text = ReadLog(); box.ScrollToEnd(); };
+            refresh.Click += (s, e) => load();
+            copy.Click += (s, e) => { try { Clipboard.SetText(box.Text); } catch { } };
+            dock.Children.Add(bar); dock.Children.Add(box);
+            w.Content = dock;
+            load();
+            w.Show();
         }
 
         void SetCount(string name, Dictionary<string, object> counts, string key)
