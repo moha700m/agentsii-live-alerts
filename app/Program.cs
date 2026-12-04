@@ -231,11 +231,25 @@ namespace AgentsiiLiveAlerts
                 double scale = 1;
                 if (Window.ActualHeight > maxH && Window.ActualHeight > 0) scale = maxH / Window.ActualHeight;
                 if (Window.ActualWidth > wa.Width - 8) scale = Math.Min(scale, (wa.Width - 8) / Window.ActualWidth);
-                if (scale < 0.999 && !fitted)
+                if (scale < 0.999)
                 {
+                    // small / scaled screens: cap the window to the work area and let the content scroll
                     fitted = true;
-                    root.LayoutTransform = new ScaleTransform(scale, scale);
-                    Window.Width = Window.Width * scale;
+                    Window.SizeToContent = SizeToContent.Manual;
+                    Window.MaxHeight = maxH;
+                    Window.Height = maxH;
+                    if (scale < 0.9) { root.LayoutTransform = new ScaleTransform(scale, scale); }
+                    if (!(root is ScrollViewer) && root is Panel)
+                    {
+                        // wrap content in a scroll viewer once
+                        var parent = LogicalTreeHelper.GetParent(root) as Window;
+                        if (parent != null)
+                        {
+                            parent.Content = null;
+                            var sv = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+                            parent.Content = sv;
+                        }
+                    }
                 }
                 Window.UpdateLayout();
                 if (Window.Top + Window.ActualHeight > wa.Bottom) Window.Top = Math.Max(wa.Top, wa.Bottom - Window.ActualHeight);
